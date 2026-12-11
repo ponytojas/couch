@@ -64,7 +64,20 @@ subprojects {
             }
             lint {
                 // The TV runs API 29 and this is a sideloaded launcher, not a Play Store app.
-                disable += setOf("ExpiredTargetSdkVersion", "OldTargetApi")
+                disable +=
+                    setOf(
+                        "ExpiredTargetSdkVersion",
+                        "OldTargetApi",
+                        // couch is a landscape-only TV launcher; BACK is deliberately swallowed;
+                        // crash counter must be committed synchronously; plain Android APIs over
+                        // KTX;
+                        // Scale needs the physical screen width to map the 1920 canvas.
+                        "DiscouragedApi",
+                        "MissingSuperCall",
+                        "ApplySharedPref",
+                        "UseKtx",
+                        "RestrictedApi",
+                    )
                 warningsAsErrors = true
                 abortOnError = true
             }

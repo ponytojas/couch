@@ -1,0 +1,112 @@
+package dev.ponytojas.couch
+
+import android.content.pm.ApplicationInfo
+import android.database.ContentObserver
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import dev.ponytojas.couch.data.WatchNextSource
+import dev.ponytojas.couch.img.ImageLoader
+import dev.ponytojas.couch.launch.Launcher
+import dev.ponytojas.couch.ui.HomeScreen
+import dev.ponytojas.couch.ui.HomeState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+
+class HomeActivity : ComponentActivity() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var state: HomeState
+    private val debug by lazy { applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 }
+
+    private val permission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            state.onPermissionResult(it)
+        }
+
+    private val observer =
+        object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) = state.scheduleReload()
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val app = application as CouchApp
+        state =
+            HomeState(
+                context = this,
+                prefs = app.prefs,
+                launcher = Launcher(this),
+                scope = scope,
+                safeMode = app.safeMode,
+                requestPermission = { permission.launch(WatchNextSource.PERMISSION) },
+                exitSafeMode = {
+                    app.leaveSafeMode()
+                    recreate()
+                },
+            )
+        state.refreshAccess()
+        if (debug && intent.getBooleanExtra("crash", false)) error("forced crash (debug)")
+        setContent {
+            HomeScreen(state)
+            // Providers start after the first frame, never before the grid has rendered.
+            LaunchedEffect(Unit) {
+                androidx.compose.runtime.withFrameNanos {}
+                state.reloadWatchNext()
+            }
+        }
+        if (!app.safeMode) {
+            try {
+                contentResolver.registerContentObserver(
+                    WatchNextSource.observeUri(),
+                    true,
+                    observer,
+                )
+            } catch (_: Throwable) {}
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        state.refreshApps()
+        state.refreshAccess()
+        state.reloadIfStale()
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        // HOME while home: back to the first app.
+        if (intent.hasCategory(android.content.Intent.CATEGORY_HOME)) state.goHome()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (debug) {
+            Log.d(
+                "couch.keys",
+                "key=${event.keyCode} (${KeyEvent.keyCodeToString(event.keyCode)}) scan=${event.scanCode} " +
+                    "action=${event.action} repeat=${event.repeatCount} device=${event.device?.name}",
+            )
+        }
+        return state.onKey(event) || super.dispatchKeyEvent(event)
+    }
+
+    @Deprecated("BACK never finishes the launcher") override fun onBackPressed() = Unit
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        ImageLoader.onTrimMemory(level)
+    }
+
+    override fun onDestroy() {
+        contentResolver.unregisterContentObserver(observer)
+        scope.cancel()
+        super.onDestroy()
+    }
+}

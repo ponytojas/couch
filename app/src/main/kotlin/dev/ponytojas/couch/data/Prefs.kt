@@ -1,0 +1,41 @@
+package dev.ponytojas.couch.data
+
+import android.content.Context
+import dev.ponytojas.couch.core.DockOrder
+
+/** User order, hidden apps and the early-crash counter. Plain SharedPreferences, no secrets. */
+class Prefs(context: Context) {
+    private val sp = context.getSharedPreferences("couch", Context.MODE_PRIVATE)
+
+    var order: List<String>
+        get() = sp.getString(KEY_ORDER, "")!!.split('\n').filter { it.isNotEmpty() }
+        set(v) = sp.edit().putString(KEY_ORDER, v.joinToString("\n")).apply()
+
+    var hidden: Set<String>
+        get() = sp.getStringSet(KEY_HIDDEN, emptySet())!!.toSet()
+        set(v) = sp.edit().putStringSet(KEY_HIDDEN, v).apply()
+
+    var permissionAsked: Boolean
+        get() = sp.getBoolean(KEY_ASKED, false)
+        set(v) = sp.edit().putBoolean(KEY_ASKED, v).apply()
+
+    var crashCount: Int
+        get() = sp.getInt(KEY_CRASHES, 0)
+        set(v) {
+            // commit(): the process is about to die.
+            sp.edit().putInt(KEY_CRASHES, v).commit()
+        }
+
+    fun mergedOrder(installed: List<String>): List<String> {
+        val merged = DockOrder.merge(order, installed)
+        if (merged != order) order = merged
+        return merged
+    }
+
+    private companion object {
+        const val KEY_ORDER = "order"
+        const val KEY_HIDDEN = "hidden"
+        const val KEY_ASKED = "permission_asked"
+        const val KEY_CRASHES = "early_crashes"
+    }
+}

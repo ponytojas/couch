@@ -1,0 +1,36 @@
+package dev.ponytojas.couch.core
+
+import android.content.Intent
+
+/** Pure launch decisions measured in Phase 0 (see STATUS.md, deep-link probes). */
+object LaunchPolicy {
+    const val LEGACY_RTVE = "com.rtve.androidtv"
+    const val NEW_RTVE = "rtve.tablet.android"
+
+    private const val GRANT_FLAGS =
+        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+
+    /** Opening an app from the grid. */
+    const val APP_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+
+    /** Opening content: the target's background process is killed first, then a fresh task. */
+    const val CONTENT_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+
+    /**
+     * Package a link must run in: the legacy RTVE app is replaced by the new one when installed.
+     */
+    fun targetPackage(programPackage: String, installed: Set<String>): String =
+        if (programPackage == LEGACY_RTVE && NEW_RTVE in installed) NEW_RTVE else programPackage
+
+    /** The legacy RTVE app is hidden from the grid once the new one is installed. */
+    fun hiddenByPolicy(pkg: String, installed: Set<String>): Boolean =
+        pkg == LEGACY_RTVE && NEW_RTVE in installed
+
+    fun stripGrantFlags(flags: Int): Int = flags and GRANT_FLAGS.inv()
+
+    /** A link may only run when it resolves into the expected package. */
+    fun mayLaunch(resolvedPackage: String?, expected: String): Boolean = resolvedPackage == expected
+}
