@@ -2,9 +2,8 @@
 
 ## Current phase
 
-Phase 0 (repo, toolchain, probes, baselines): implemented and reviewed 2026-12-11; Compose chosen. Remaining
-Phase 0 probes (deep links, passthrough, Sony keys, `home.sh`) carry into the next round. Phase 1 not started
-(needs the tvos-glass style package).
+Phase 0 done 2026-12-11 (Sony key routing moved to Phase 2, see Probes). Phase 1 not started: it needs the
+tvos-glass style package.
 
 ## Progress
 
@@ -14,8 +13,8 @@ Phase 0 probes (deep links, passthrough, Sony keys, `home.sh`) carry into the ne
 - [x] Phase 0 floor measurements (Compose, Views, AT4K), states (a) and (b)
 - [ ] Phase 0 state (c) with app-specific baseline profile (not possible on this TV, see Blockers)
 - [x] Phase 0 read-only probes: wm size/density, HOME, HOME_SETTINGS, tv_input, IME, tvx
-- [ ] Phase 0 remaining plan probes: intent_uri launches, passthrough `am start`, Sony key routing, `home.sh`
-      (deliberately skipped this round: out of the authorized scope)
+- [x] Phase 0 deep-link launches (one recommendation per app), HDMI passthrough, `scripts/home.sh`
+- [ ] Sony remote key routing: moved to Phase 2 (log keys from couch itself; getevent unreliable here)
 - [ ] Phase 1 Dock + Continue Watching + HOME + rollback
 - [ ] Phase 2 Inputs, Live TV, Sony keys, rename inputs from the launcher
 - [ ] Phase 3 Recommendation rows
@@ -80,7 +79,36 @@ AT4K PSS and jank were taken on its own HOME screen with D-pad left/right only. 
   Tuner inputs `com.sony.dtv.tvinput.tuner/.DvbTerrCableInputService/HW0`, `.DvbGenSatInputService/HW0`, `.DvbPrefSatInputService/HW0`,
   `.DvbOpv1InputService/HW0`, `.DvbRegionAnalogInputService/HW1`; VLC `org.videolan.vlc/.PreviewVideoInputService`.
   States at probe time (0 connected, 1 standby, 2 disconnected): HW2 1, HW3 0, HW4 0, HW5 1, HW6 2, HDMI200008 0, HDMI400004 0.
-  HDMI port 3 has ARC (soundbar HT-SF150, CEC type 5). Passthrough `am start` was not tried.
+  HDMI port 3 has ARC (soundbar HT-SF150, CEC type 5).
+- 2026-12-11 HDMI passthrough (user watched the screen): `ACTION_VIEW content://android.media.tv/passthrough/<url-encoded
+  input id>` handled by `com.sony.dtv.tvx/.MainActivity`. With default flags tvx only came to the front and did not
+  switch; with `FLAG_ACTIVITY_NEW_TASK|FLAG_ACTIVITY_CLEAR_TOP` (0x14000000) the intent reaches the running instance
+  and switches. Both the CEC device input (`.../HDMI400004` -> PlayStation) and the plain port input (`.../HW3` -> HDMI 2,
+  XBOX) switched correctly. Port mapping confirmed from `TvInputHardwareInfo`: HW2..HW5 = hdmi_port 1..4.
+- 2026-12-11 Deep links (user watched the screen; one preview program per app, then HOME):
+  - Link formats: Netflix `http://www.netflix.com/title/#Intent;...component=...` (parseUri); Prime `intent:#Intent;
+    component=...;S.<deep link extra>;end` (parseUri, link in an extra); Max, RTVE, Atresplayer, Apple TV plain https
+    (`ACTION_VIEW` + `setPackage`). All 14 Watch Next rows are plain https. Channel `app_link_intent_uri`: intent: for
+    Netflix, tvx, Prime, RTVE; https for Apple TV, Atresplayer, Max.
+  - If the target app already has a task, `NEW_TASK` alone only brings it to the front and the link is lost (filterEquals
+    ignores extras; the task is restored even after its process died). `NEW_TASK|CLEAR_TOP` delivered to Netflix only.
+  - Working strategy for every app tested: from HOME, `ActivityManager.killBackgroundProcesses(pkg)` (normal permission
+    KILL_BACKGROUND_PROCESSES; `am kill` equivalent), then start with `FLAG_ACTIVITY_NEW_TASK|FLAG_ACTIVITY_CLEAR_TASK`.
+    Results: Max -> title, Atresplayer -> trailer, Apple TV -> title, RTVE -> title (via the new app, below).
+  - Prime Video crashes with `CLEAR_TASK` while its process is alive (`IllegalStateException: Expected context to be
+    null` in `com.amazon.ignitionshared.MainActivity`); cold start with the link -> profile picker -> the title. Kill the
+    background process first, always.
+  - Netflix: the link opens the app, but the user has no Netflix account (login screen): hide the Netflix
+    recommendation row by default for this user.
+  - RTVE: `com.rtve.androidtv` (8.1.9) is the legacy app and now asks to install the new RTVE Play app
+    `rtve.tablet.android` (installed by the user 2026-12-11, has LEANBACK_LAUNCHER). The new app resolves `play.rtve.es`
+    links and opened the title. Rows and Watch Next from the legacy package must launch in `rtve.tablet.android` when it
+    is installed (per-package redirect), and the legacy app should be hidden from the dock.
+- 2026-12-11 Remote: Bluetooth "SONY TV VRC 001" (`/dev/input/event3`); also `mtkinp_ir_events`. A first `getevent`
+  capture saw KEY_PLAY (scan 000c00b0), KEY_PLAYPAUSE (000c00cd), KEY_HOMEPAGE (000c0223) only; output was lost to
+  buffering and a pty retry recorded nothing. Key routing will be measured from couch's own key log in Phase 2.
+- 2026-12-11 `scripts/home.sh show|at4k|couch`: `set-home-activity` re-set AT4K and HOME resolved to it; `couch` refuses
+  while couch is not installed.
 - Device is user build, shell uid, not rooted (`ro.debuggable=0`).
 
 ## Validation log
@@ -98,6 +126,5 @@ AT4K PSS and jank were taken on its own HOME screen with D-pad left/right only. 
 
 ## Next
 
-1. Coordinator reviews and commits; decide Compose vs Views (see report).
-2. Remaining Phase 0 probes (deep links, passthrough, key routing, `home.sh`).
-3. Phase 1.
+1. tvos-glass style package from the user's Apple TV references (blocks Phase 1 visual work).
+2. Phase 1: Top Shelf + app grid (tvOS layout), Continue Watching, HOME + rollback; launch via the per-app strategy above.
