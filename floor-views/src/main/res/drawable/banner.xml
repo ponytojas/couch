@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Placeholder banner; replaced by token-driven artwork once the style package lands. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@android:color/darker_gray" />
+    <size android:width="320dp" android:height="180dp" />
+</shape>
