@@ -185,6 +185,30 @@ class TmdbService(
         return cache.read(dKey)?.let { Enrichment.fromMap(it.value.obj()) }
     }
 
+    /**
+     * Everything the detail sheet shows about one title: Spanish details with the cast, the
+     * overview from English when Spanish has none; cached for the TTL, stale when offline. Null
+     * without key, network or cache.
+     */
+    fun titleDetails(type: MediaType, id: Int): TitleDetails? {
+        val k = key()?.takeIf { it.isNotBlank() } ?: return null
+        val dKey = "full:${type.path}:$id"
+        cache.fresh(dKey)?.let {
+            return TitleDetails.fromMap(it.value.obj())
+        }
+        val parsed = fetch(TmdbDetails.path(type, id), k)?.let { TmdbDetails.parse(type, it) }
+        if (parsed == null) return cache.read(dKey)?.let { TitleDetails.fromMap(it.value.obj()) }
+        val full =
+            if (parsed.overview != null) parsed
+            else {
+                val en =
+                    fetch(TmdbDetails.fallbackPath(type, id), k)?.let(TmdbDetails::parseOverview)
+                parsed.copy(overview = en)
+            }
+        cache.write(dKey, full.toMap())
+        return full
+    }
+
     /** The body of a successful call, or null (offline or an error status). */
     private fun fetch(path: String, k: String): String? =
         try {

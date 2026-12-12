@@ -240,6 +240,7 @@ fun HomeScreen(state: HomeState) {
                 Pill(state, hero)
             }
             if (state.screen == Screen.SETTINGS) SettingsPanel(state)
+            state.detail?.let { DetailSheet(state, it) }
         }
     }
 }

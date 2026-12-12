@@ -51,4 +51,10 @@
     <string name="panel_idle">Reposo de pantalla</string>
     <string name="panel_idle_after">Tras %1$d min sin usar el mando (OK para cambiar)</string>
     <string name="panel_idle_off">Desactivado (OK para cambiar)</string>
+    <string name="detail_open_in">Abrir en %1$s</string>
+    <string name="detail_open">Abrir</string>
+    <string name="detail_close">Cerrar</string>
+    <string name="detail_cast">Reparto: %1$s</string>
+    <string name="detail_no_key">Sin clave de TMDB: solo se muestra lo que ya se sabe</string>
+    <string name="detail_failed">No se pudieron cargar los detalles</string>
 </resources>

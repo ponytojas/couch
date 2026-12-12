@@ -110,12 +110,20 @@ enum class OkAction {
     CONFIRM_EDIT,
     OPEN_PANEL,
     OPEN_CARD,
+    SHEET_BUTTON,
     LAUNCH_APP,
 }
 
 object OkRoute {
-    fun route(panelOpen: Boolean, settings: Boolean, editing: Boolean, zone: Zone): OkAction =
+    fun route(
+        panelOpen: Boolean,
+        settings: Boolean,
+        editing: Boolean,
+        zone: Zone,
+        sheetOpen: Boolean = false,
+    ): OkAction =
         when {
+            sheetOpen -> OkAction.SHEET_BUTTON
             panelOpen -> OkAction.PANEL_ITEM
             settings -> OkAction.SETTINGS_ROW
             editing -> OkAction.CONFIRM_EDIT

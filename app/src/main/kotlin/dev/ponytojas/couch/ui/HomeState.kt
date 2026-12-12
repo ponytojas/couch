@@ -48,6 +48,7 @@ import dev.ponytojas.couch.launch.Launcher
 import dev.ponytojas.couch.tmdb.Enrichment
 import dev.ponytojas.couch.tmdb.KeyState
 import dev.ponytojas.couch.tmdb.ProviderMap
+import dev.ponytojas.couch.tmdb.TitleDetails
 import dev.ponytojas.couch.tmdb.Tmdb
 import dev.ponytojas.couch.tmdb.TmdbService
 import dev.ponytojas.couch.tmdb.queryFor
@@ -131,6 +132,30 @@ sealed interface PanelEntry {
 
     data class Input(val input: TvInput) : PanelEntry
 }
+
+/** What the long-pressed card is: what the detail sheet knows before (or without) TMDB. */
+class DetailTarget(
+    val title: String,
+    val art: ImageSrc?,
+    val logo: ImageSrc.Uri?,
+    /** The app that plays it ("Abrir en <app>"), when known. */
+    val app: AppEntry?,
+    val e: Enrichment?,
+    /** "T5 E2 · 56 %" for something being watched. */
+    val progressLine: String?,
+)
+
+sealed interface DetailLoad {
+    data object Loading : DetailLoad
+
+    data class Ready(val details: TitleDetails) : DetailLoad
+
+    /** No details: no key, no match or no network (the sheet says which and shows what it has). */
+    data object Unavailable : DetailLoad
+}
+
+/** The open detail sheet; [button] 0 = open in the app, 1 = close. */
+data class DetailState(val target: DetailTarget, val load: DetailLoad, val button: Int = 0)
 
 /** The result of a TMDB lookup for one item; a failed lookup is retried after [RETRY_MS]. */
 class Looked(val e: Enrichment?, val at: Long) {
@@ -259,6 +284,10 @@ class HomeState(
 
     private var leftFirstApp by mutableStateOf(false)
     private var editBackup: List<String>? = null
+    var detail by mutableStateOf<DetailState?>(null)
+        private set
+
+    private var detailJob: Job? = null
     private val ok = OkPress()
     private val idleGate = IdleGate()
 
@@ -515,6 +544,7 @@ class HomeState(
                 screen == Screen.HOME &&
                 !editing &&
                 !panelOpen &&
+                detail == null &&
                 nav.row(focus.index) == 0
 
     /** Call about once a second while idle mode is enabled. */
@@ -848,6 +878,7 @@ class HomeState(
     }
 
     fun goHome() {
+        closeDetail()
         screen = Screen.HOME
         panelOpen = false
         if (editing) cancelEdit()
@@ -903,6 +934,7 @@ class HomeState(
     private fun dir(d: Dir, down: Boolean): Boolean {
         if (!down) return true
         when {
+            detail != null -> moveDetail(d)
             panelOpen -> movePanel(d)
             screen == Screen.SETTINGS -> moveSettings(d)
             editing -> moveInEdit(d)
@@ -1024,7 +1056,16 @@ class HomeState(
     private fun activate() {
         // Where focus is decides what OK does, never what the hero shows: a dock or grid tile is
         // launched like any launcher does; only a card in the content row opens an item.
-        when (OkRoute.route(panelOpen, screen == Screen.SETTINGS, editing, focus.zone)) {
+        when (
+            OkRoute.route(
+                panelOpen,
+                screen == Screen.SETTINGS,
+                editing,
+                focus.zone,
+                sheetOpen = detail != null,
+            )
+        ) {
+            OkAction.SHEET_BUTTON -> activateSheet()
             OkAction.PANEL_ITEM -> activatePanel()
             OkAction.SETTINGS_ROW -> activateSettings()
             OkAction.CONFIRM_EDIT -> confirmEdit()
@@ -1089,7 +1130,104 @@ class HomeState(
         }
     }
 
+    // ---- detail sheet -----------------------------------------------------------------------
+
+    private fun moveDetail(d: Dir) {
+        val cur = detail ?: return
+        val button =
+            when (d) {
+                Dir.LEFT,
+                Dir.UP -> 0
+                Dir.RIGHT,
+                Dir.DOWN -> 1
+            }
+        if (button != cur.button) detail = cur.copy(button = button)
+    }
+
+    private fun activateSheet() {
+        val cur = detail ?: return
+        closeDetail()
+        if (cur.button == 0) activateCard()
+    }
+
+    private fun closeDetail() {
+        detailJob?.cancel()
+        detail = null
+    }
+
+    /**
+     * Long OK on a Continue Watching or recommendation card: the sheet, filled in as TMDB answers.
+     */
+    private fun openDetail() {
+        val apps = allApps.associateBy { it.pkg }
+        val target: DetailTarget
+        val item: WatchNextItem?
+        when (val card = shelfCards.getOrNull(focus.shelfIndex)) {
+            is ShelfCard.Content -> {
+                item = card.item
+                val e = looked(card.item)?.e
+                target =
+                    DetailTarget(
+                        title = e?.title ?: card.item.title,
+                        art =
+                            e?.backdrop?.let { ImageSrc.Uri(Tmdb.cardUrl(it)) }
+                                ?: card.item.artUri?.let { ImageSrc.Uri(it) },
+                        logo = e?.logo?.let { ImageSrc.Uri(Tmdb.logoUrl(it)) },
+                        app = apps[LaunchPolicy.targetPackage(card.item.pkg, apps.keys)],
+                        e = e,
+                        progressLine = card.item.progressLine,
+                    )
+            }
+            is ShelfCard.Recommended -> {
+                item = null
+                val e = card.rec.e
+                target =
+                    DetailTarget(
+                        title = e.title,
+                        art = e.backdrop?.let { ImageSrc.Uri(Tmdb.cardUrl(it)) },
+                        logo = e.logo?.let { ImageSrc.Uri(Tmdb.logoUrl(it)) },
+                        app = card.rec.app,
+                        e = e,
+                        progressLine = null,
+                    )
+            }
+            else -> return
+        }
+        detailJob?.cancel()
+        detail = DetailState(target, DetailLoad.Loading)
+        detailJob = scope.launch {
+            // A Continue Watching item not looked up yet is looked up now (cached: instant).
+            var e = target.e
+            if (e == null && item != null) {
+                ensureEnriched(item)
+                e = looked(item)?.e
+            }
+            val found = e?.let { withContext(Dispatchers.IO) { tmdb.titleDetails(it.type, it.id) } }
+            val cur = detail ?: return@launch
+            if (cur.target !== target) return@launch
+            val shown = if (found == null) DetailLoad.Unavailable else DetailLoad.Ready(found)
+            // A late lookup may bring the logo and backdrop the card did not have.
+            val richer =
+                if (e != null && target.e == null)
+                    DetailTarget(
+                        e.title,
+                        e.backdrop?.let { ImageSrc.Uri(Tmdb.cardUrl(it)) } ?: target.art,
+                        e.logo?.let { ImageSrc.Uri(Tmdb.logoUrl(it)) },
+                        target.app,
+                        e,
+                        target.progressLine,
+                    )
+                else target
+            detail = cur.copy(target = richer, load = shown)
+        }
+    }
+
     private fun longOk() {
+        if (detail != null) return
+        if (screen == Screen.HOME && !editing && focus.zone == Zone.SHELF) {
+            openDetail()
+            return
+        }
         if (
             screen == Screen.HOME && !editing && focus.zone == Zone.GRID && focusedTile is Tile.App
         ) {
@@ -1139,6 +1277,7 @@ class HomeState(
 
     private fun back() {
         when {
+            detail != null -> closeDetail()
             panelOpen -> panelOpen = false
             screen == Screen.SETTINGS -> screen = Screen.HOME
             focus.zone == Zone.PILL -> focus = focus.copy(zone = Zone.GRID)

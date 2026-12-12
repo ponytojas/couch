@@ -98,6 +98,7 @@ class HeroRotationTest {
         assertEquals(OkAction.OPEN_PANEL, OkRoute.route(false, false, false, Zone.PILL))
         assertEquals(OkAction.CONFIRM_EDIT, OkRoute.route(false, false, true, Zone.GRID))
         assertEquals(OkAction.PANEL_ITEM, OkRoute.route(true, false, false, Zone.GRID))
+        assertEquals(OkAction.SHEET_BUTTON, OkRoute.route(false, false, false, Zone.SHELF, true))
         assertEquals(OkAction.SETTINGS_ROW, OkRoute.route(false, true, false, Zone.GRID))
     }
 }

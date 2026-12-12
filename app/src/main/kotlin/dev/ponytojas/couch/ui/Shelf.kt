@@ -188,11 +188,11 @@ private fun TitleBlock(h: HeroSpec) {
     }
 }
 
-private class LogoState(val bmp: ImageBitmap?, val failed: Boolean)
+internal class LogoState(val bmp: ImageBitmap?, val failed: Boolean)
 
 /** The logo once loaded; the name shows when there is none or it failed, nothing while loading. */
 @Composable
-private fun rememberLogo(src: ImageSrc.Uri?): LogoState {
+internal fun rememberLogo(src: ImageSrc.Uri?): LogoState {
     val s = LocalScale.current
     val w = s.pxInt(Tokens.Layout.heroLogo.w)
     val h = s.pxInt(Tokens.Layout.heroLogo.h)
@@ -212,7 +212,7 @@ private fun rememberLogo(src: ImageSrc.Uri?): LogoState {
 
 /** Fits the logo into the `layout.heroLogo` box, left-aligned, aspect kept. */
 @Composable
-private fun Logo(bmp: ImageBitmap) {
+internal fun Logo(bmp: ImageBitmap) {
     val s = LocalScale.current
     val box = Tokens.Layout.heroLogo
     val boxW = s.px(box.w)
