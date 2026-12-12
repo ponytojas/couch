@@ -184,6 +184,51 @@ Rebuilt from the rewritten tvos-glass package (Apple's own screenshots as ground
 | Round 5 first cut (before shade bake / card stagger) | 543 | 61 MB (Code 13-14 MB) | 6.75% | 9/12/19/48 | 917 KB |
 | Round 5 final, bench2.sh | 522 (first after install 590) | 46.0 MB (46.0 / 46.2 / 45.8) | 0.42% (2 of 480) | 5/8/10/13 | 885 KB |
 
+### Round 6 (2026-12-12): critique fixes and the vertical-scroll jank
+
+Screens in `shots/2026-12-12-r6/` (not committed). Done:
+
+- Rows 2+: the background crossfades to `Backdrop.dark`, the blurred copy of the current hero art (luma range
+  0.06-0.60, chroma x1.2, then `color.dark.scrim` baked in), never a flat colour. The hero's disk copy is now UNSHADED
+  (`hero3:` cache key): the blurred copies come from the plain art, the legibility shade is baked only into the bitmap
+  that is drawn (before, the dark copy inherited the shade = dark band and brown field). Scrolled, only the dark copy is
+  drawn (1 image, not 3).
+- Banner fallback (`Backdrop.Entry.frost`, apps with no content): 1/8 canvas (240x135) and radius 2 instead of 1/16 and 3;
+  dark banners (mean luma < 0.35) are lifted (luma 0.20-0.92) and saturated (chroma x1.8); shade (bottom + title corner)
+  baked in. Only banners have a `frost`; hero art has none.
+- Dock glass: `Entry.glass` (unshaded blurred copy, luma 0.08-0.55) in screen register under `color.dark.glass`, clipped by
+  the panel layer, plus the 1px `glassEdge` rim (brightest on top). No RenderEffect; the same bitmap serves the clock.
+- Action cards (permission, safe mode) are normal cards: the app's banner, a local bottom gradient, ONE left-aligned sm
+  line (title at rest, `focusedText` while focused), `color.dark.text`. `ShelfCard.Action` lost its `text` field; the
+  string `card_perm_hint_grid` is gone.
+- Hero art: `WatchNextSource` already prefers `COLUMN_THUMBNAIL_URI` (landscape) and falls back to the poster; the Apple
+  TV item's thumbnail itself carries the title, so it stays. `Shade`'s title gradient is now an ellipse (1300 x 440 px
+  from the title anchor, flat 0.55 alpha to 55% of its radii, smooth fall) covering the 2-line title, the meta line and
+  `space.16`.
+- Edit mode: the tile being moved wobbles +-`motion.focusTiltDeg`/2 (infinite transition, one way = `duration.expressive`).
+  No new token needed.
+- Dark icons: faint `glassEdge` rim at rest (alpha x0.5 = 0.08), full on focus. Focus sheen alpha 0.26 -> 0.34.
+- Clock pill: 60 px (`space.12 + space.3`; reference about 58) tall, right edge on the dock's (x 1866), text on the safe
+  keyline (horizontal padding `dockPad`), glass fill over the blurred art.
+- Row gap = `space.20` (80, not `layout.rowGap` 72): row-2 peek at y 1052 as in the reference.
+
+Vertical scroll jank (focus row 1 -> 3 and back, keys 0.4 s apart, `jank2.sh ud`): 25-40% janky was NOT the grid, the
+shelf or the background. Profiling (framestats phases, atrace, bisecting with debug flags, recomposition counters):
+every key press's first frame cost 25-37 ms (12-20 ms recomposition + 8-11 ms record) while later frames were 7-10 ms,
+and the same code got faster with each press (grid composition 5.4 -> 1.7 ms) = cold, interpreted code. `adb install`
+gives no cloud profile, so couch's own classes ran interpreted/JIT-cold; `cmd package compile -f -m speed` alone took the
+old code from 33% to 3.1% / 0%. Fix: `app/src/main/baseline-prof.txt` (R8-expanded wildcard over our package; on its own
+a fresh install still showed 28%, the bundled profile is too thin) plus `scripts/install.sh`: start couch, walk the
+D-pad through rows and shelf (D-pad keys only), wait 25 s for ART's profile saver, `compile -f -m speed-profile`, HOME
+(`COMPILE_FILTER=none` skips it, about 1 min in total). Full `speed` was worse for cold start (668 ms). Row
+pre-composition and cached label text layouts were tried and dropped (no gain once the code is compiled). A new install
+must go through `install.sh`; a bare `adb install` brings the jank back until the next background dexopt.
+
+| Build | Cold median | PSS median | Janky | p50/p90/p95/p99 ms | APK | Vertical scroll (ud) |
+|---|---|---|---|---|---|---|
+| Round 5 final (HEAD~ of round 6, bare adb install) | 522 | 46.0 MB | 0.42% | 5/8/10/13 | 885 KB | 33-34% (103 frames) |
+| Round 6 final, bench2.sh after install.sh | 430 | 50.6 MB (50.9 / 50.5 / 50.6) | 0.00% (0 of 485) | 5/6/7/10 | 900 KB | 0.0-1.0% (3 runs) |
+
 ## Probes (read-only)
 
 - `wm size` 1920x1080 (physical); `wm density` physical 320, override 290 (effective 290 dpi, so 1 dp = 1.8125 px,
