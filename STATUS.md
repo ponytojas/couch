@@ -435,6 +435,36 @@ pair), so no budget was missed and the fixed last-watched fallback was not neede
 - Not reproduced: two idle waits after a HOME key press did not go idle in the first two attempts (a user remote press is the likely cause;
   with debug logging the clock restarts at HOME and goes idle 2 min later as designed).
 
+## Round 17 (2026-12-12): performance and correctness review
+
+Review of the whole app plus TV measurements, then fixes (commit e14c8b7):
+
+- Idle drift steps about 15 times a second (`DRIFT_STEP_MS`, snapTo on the eased leg) instead of every vsync: the art moves
+  under a pixel per frame, so it looks the same. Measured 20 s idle: 321 frames (16 fps), couch 4.6 % CPU, SurfaceFlinger
+  3.2 % (before: ~30-60 fps, 17.8 % and 10.4 %).
+- TMDB lists (providers, provider tops, trending) reload in `reloadIfStale` once older than `TmdbCache.TTL_MS` (before: only
+  at activity creation or a key change, so stale for days); retried after 10 min when nothing came back. A refresh does not
+  set the "checking" state; a reload asked for during one runs again right after.
+- HTTP: a fully read body is closed, not disconnected (`UrlGet`, `ImageLoader.fetch`), so the TLS connection is reused.
+  `TmdbService` fetches details on 4 shared workers; provider tops and trending run at once.
+- Apps: `applyApps` compares package, activity, label, banner flag and APK path (`AppEntry.stamp`); `ImageSrc.App` keys
+  include the APK path hash, so an updated app gets its new banner and launch activity. The list is saved in prefs
+  (`Prefs.apps`) and the first frame uses it; only the first run ever scans in the constructor.
+- Clock: driven by TIME_TICK / TIME_CHANGED / TIMEZONE_CHANGED / CONFIGURATION_CHANGED and couch resuming (a coroutine delay
+  does not count standby time).
+- Detail sheet: `DetailState.card` is what "Abrir en" opens, even when the row changed under the sheet.
+- Watch Next changes while another app is on top only mark the row dirty; it is read on resume.
+- `Hero.show`: an interrupted crossfade snaps to the new picture (NonCancellable) instead of staying half-mixed (seen in
+  code, not reproduced with adb, whose key injection takes ~450 ms).
+- Smaller: image loads in flight are shared (`ImageLoader.inFlight`); grid tiles below the dock only measure banner
+  brightness (no blurred copies); `Shade.row` hoists per-row maths, skips sqrt outside the ellipse and stops at the
+  clear part (`ShadeTest.rowMatchesAlphaEverywhere` checks it against `alpha`); `TmdbCache.trim` drops entries older than
+  30 days at start; `heroOf` / `isLowRes` stop rebuilding the installed set per element.
+- Kept as is (user decision, commit 2265493): opening an app from the dock kills its background process first.
+- Numbers after install: navigation 270-278 frames, 0 janky, p99 10-13 ms (first pass 2.9 % while every banner cache was
+  rebuilt under the new keys); cold start 304-332 ms (before 420-608 ms); PSS before 42 MB. `spotlessApply check test
+  assembleRelease` pass; HOME unchanged. Pre-review build kept in `releases/couch-20261212-204656-70af9f4.apk`.
+
 ## Probes (read-only)
 
 - `wm size` 1920x1080 (physical); `wm density` physical 320, override 290 (effective 290 dpi, so 1 dp = 1.8125 px,
