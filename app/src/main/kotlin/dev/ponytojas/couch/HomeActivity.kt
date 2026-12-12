@@ -1,5 +1,6 @@
 package dev.ponytojas.couch
 
+import android.annotation.SuppressLint
 import android.content.pm.ApplicationInfo
 import android.database.ContentObserver
 import android.os.Bundle
@@ -8,6 +9,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
@@ -53,6 +55,13 @@ class HomeActivity : ComponentActivity() {
                 },
             )
         state.refreshAccess()
+        // BACK never finishes the launcher; HomeState handles it as a key first.
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() = Unit
+            },
+        )
         if (debug && intent.getBooleanExtra("crash", false)) error("forced crash (debug)")
         setContent {
             HomeScreen(state)
@@ -86,6 +95,9 @@ class HomeActivity : ComponentActivity() {
         if (intent.hasCategory(android.content.Intent.CATEGORY_HOME)) state.goHome()
     }
 
+    // androidx marks ComponentActivity.dispatchKeyEvent @RestrictTo; overriding Activity's is
+    // legitimate.
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (debug) {
             Log.d(
@@ -96,8 +108,6 @@ class HomeActivity : ComponentActivity() {
         }
         return state.onKey(event) || super.dispatchKeyEvent(event)
     }
-
-    @Deprecated("BACK never finishes the launcher") override fun onBackPressed() = Unit
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)

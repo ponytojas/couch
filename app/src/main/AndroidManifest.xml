@@ -22,7 +22,6 @@
             android:stateNotNeeded="true"
             android:excludeFromRecents="true"
             android:clearTaskOnLaunch="true"
-            android:screenOrientation="landscape"
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|uiMode|orientation|density">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

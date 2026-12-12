@@ -10,6 +10,8 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.util.LruCache
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.createBitmap
+import androidx.core.net.toUri
 import dev.ponytojas.couch.core.CacheFile
 import dev.ponytojas.couch.core.DiskTrim
 import dev.ponytojas.couch.gen.Tokens
@@ -115,7 +117,7 @@ object ImageLoader {
         val pm = appContext.packageManager
         val info = pm.getActivityInfo(src.component, 0)
         val banner = info.loadBanner(pm)
-        val soft = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val soft = createBitmap(w, h)
         val canvas = Canvas(soft)
         if (banner != null) {
             banner.setBounds(0, 0, w, h)
@@ -154,7 +156,7 @@ object ImageLoader {
     }
 
     private fun fetch(uri: String): ByteArray? {
-        val parsed = android.net.Uri.parse(uri)
+        val parsed = uri.toUri()
         return when (parsed.scheme?.lowercase()) {
             "https" -> {
                 val c = URL(uri).openConnection() as HttpURLConnection

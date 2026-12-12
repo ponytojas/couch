@@ -1,6 +1,7 @@
 package dev.ponytojas.couch.data
 
 import android.content.Context
+import androidx.core.content.edit
 import dev.ponytojas.couch.core.DockOrder
 
 /** User order, hidden apps and the early-crash counter. Plain SharedPreferences, no secrets. */
@@ -9,22 +10,20 @@ class Prefs(context: Context) {
 
     var order: List<String>
         get() = sp.getString(KEY_ORDER, "")!!.split('\n').filter { it.isNotEmpty() }
-        set(v) = sp.edit().putString(KEY_ORDER, v.joinToString("\n")).apply()
+        set(v) = sp.edit { putString(KEY_ORDER, v.joinToString("\n")) }
 
     var hidden: Set<String>
         get() = sp.getStringSet(KEY_HIDDEN, emptySet())!!.toSet()
-        set(v) = sp.edit().putStringSet(KEY_HIDDEN, v).apply()
+        set(v) = sp.edit { putStringSet(KEY_HIDDEN, v) }
 
     var permissionAsked: Boolean
         get() = sp.getBoolean(KEY_ASKED, false)
-        set(v) = sp.edit().putBoolean(KEY_ASKED, v).apply()
+        set(v) = sp.edit { putBoolean(KEY_ASKED, v) }
 
     var crashCount: Int
         get() = sp.getInt(KEY_CRASHES, 0)
-        set(v) {
-            // commit(): the process is about to die.
-            sp.edit().putInt(KEY_CRASHES, v).commit()
-        }
+        // commit = true: the process may be about to die.
+        set(v) = sp.edit(commit = true) { putInt(KEY_CRASHES, v) }
 
     fun mergedOrder(installed: List<String>): List<String> {
         val merged = DockOrder.merge(order, installed)
