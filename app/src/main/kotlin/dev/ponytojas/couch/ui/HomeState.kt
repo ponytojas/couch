@@ -675,8 +675,23 @@ class HomeState(
         if (granted) scope.launch { reloadWatchNext() }
     }
 
+    /**
+     * The package scan (query and labels) runs off the main thread: it used to cost frames on every
+     * resume.
+     */
     fun refreshApps() {
-        val fresh = AppSource.load(context)
+        scope.launch {
+            val fresh =
+                try {
+                    withContext(Dispatchers.IO) { AppSource.load(context) }
+                } catch (_: Throwable) {
+                    return@launch
+                }
+            applyApps(fresh)
+        }
+    }
+
+    private fun applyApps(fresh: List<AppEntry>) {
         if (fresh.map { it.pkg } == allApps.map { it.pkg }) return
         allApps = fresh
         order = prefs.mergedOrder(fresh.map { it.pkg })

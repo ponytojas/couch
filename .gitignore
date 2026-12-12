@@ -12,3 +12,4 @@ shots/
 .idea/
 *.iml
 .DS_Store
+releases/

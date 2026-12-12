@@ -367,6 +367,24 @@ pair), so no budget was missed and the fixed last-watched fallback was not neede
   no separate fresh-eyes critique subagent was available in this session (self-critique only: panel bottom overlaps the first card
   row slightly while open).
 
+## Round 15 (2026-12-12): Phase 5 finish (README, rollback, size, resume jank)
+
+- README.md (install only via install.sh, secrets scripts, Rollback / recovery). `install.sh` now saves every installed APK to
+  `releases/` (gitignored, newest 5, date+commit); `scripts/rollback.sh [list|apk]` pulls the installed APK, compares sha256 and
+  reinstalls the newest saved build that differs, through install.sh (HOME kept). Not fired on the TV (would reinstall couch).
+- APK 1063 KB -> 972 KB (995,284 bytes before the final build): `armeabi-v7a` ABI only (the TV's abilist; drops arm64/x86 stored
+  libs), packaging excludes for androidx licence copies, kotlin_builtins (kotlin-reflect only), DebugProbesKt.bin. Fonts were already
+  subsetted (5 x ~41 KB, all used); classes.dex (1.5 MB raw, 788 KB packed) is the bulk. Lint `ChromeOsAbiSupport` disabled for this.
+- HOME-return jank: cause found on the main thread, `AppSource.load` (package query + labels for every app) ran in `onResume`.
+  Now loaded on IO and applied on main (`refreshApps`). 20 returns from floor-views (uninstalled after): janky frames 29 of 98
+  (1.45 per return) before; 21-23 of 41-42 (about 1.1 per return) after, runs of 20. Remaining janky frames are 19-21 ms, GPU
+  issue/swap bound (full-screen redraw of hero + blurred backdrop on resume), not main thread. Left as is.
+- Overdraw: `debug.hwui.overdraw show` set temporarily and reset to false (verified); the overlay did not render on this user build
+  without restarting the process (shots/2026-12-12-r15 show no tint), and force-stopping HOME was not acceptable. Not obtained;
+  layers (hero art, scrim, glass bars) are intentional. Left.
+- Bench after install: PSS 39.2 MB, HOME unchanged (couch).
+- Phase 5 done except the overdraw overlay reading.
+
 ## Probes (read-only)
 
 - `wm size` 1920x1080 (physical); `wm density` physical 320, override 290 (effective 290 dpi, so 1 dp = 1.8125 px,

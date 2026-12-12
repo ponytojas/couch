@@ -8,9 +8,22 @@ plugins {
 
 android {
     namespace = "dev.ponytojas.couch"
-    defaultConfig { applicationId = "dev.ponytojas.couch" }
+    defaultConfig {
+        applicationId = "dev.ponytojas.couch"
+        // The Sony TV is 32-bit ARM only; other ABIs just add stored native libs.
+        ndk { abiFilters += "armeabi-v7a" }
+    }
+    packaging {
+        resources.excludes +=
+            setOf(
+                "META-INF/androidx/**", // per-library licence copies
+                "META-INF/*.version",
+                "**/*.kotlin_builtins", // only read by kotlin-reflect, which is not used
+                "DebugProbesKt.bin",
+            )
+    }
     buildFeatures { compose = true }
-    lint { disable += "ConfigurationScreenWidthHeight" }
+    lint { disable += setOf("ConfigurationScreenWidthHeight", "ChromeOsAbiSupport") }
 }
 
 dependencies {
