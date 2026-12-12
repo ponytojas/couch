@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -43,6 +44,8 @@ import dev.ponytojas.couch.gen.Tokens
 import dev.ponytojas.couch.img.ImageSrc
 import dev.ponytojas.couch.img.rememberImage
 import kotlin.math.roundToInt
+
+private fun colorLerpF(a: Float, t: Float) = a + (1f - a) * t
 
 private const val SCRIM_START = 0.7f
 private val LEFT_CENTER = TransformOrigin(0f, 0.5f)
@@ -94,7 +97,7 @@ private fun ShelfContent(state: HomeState, tile: Tile?) {
                         Tokens.Type.sm,
                         Tokens.Palette.textMuted,
                     )
-                cards.isNotEmpty() ->
+                else ->
                     CText(
                         stringResource(R.string.shelf_continue),
                         Tokens.Type.sm,
@@ -242,8 +245,24 @@ private fun ShelfCardView(card: ShelfCard, x: Float, y: Float, focused: Boolean,
     Box(
         Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }
             .size(s.dp(w), s.dp(h))
-            .lift(p, s, shape, origin = if (first) LEFT_CENTER else TransformOrigin.Center)
+            .lift(
+                p,
+                s,
+                shape,
+                rest = 1f,
+                origin = if (first) LEFT_CENTER else TransformOrigin.Center,
+            )
             .background(Tokens.Palette.surface)
+            .drawWithContent {
+                drawContent()
+                // Same rest dim as the app tiles (towards black); full only on the focused card.
+                if (p.value < 1f) {
+                    drawRect(
+                        Tokens.Palette.bg,
+                        alpha = 1f - colorLerpF(Tokens.Layout.restDim, p.value),
+                    )
+                }
+            }
     ) {
         when (card) {
             is ShelfCard.Content -> ContentCard(card, w, h)
@@ -263,7 +282,7 @@ private fun ShelfCardView(card: ShelfCard, x: Float, y: Float, focused: Boolean,
                         (y + s.px(h + Metrics.cardOverhang + Tokens.Space.s3)).roundToInt(),
                     )
                 }
-                .width(s.dp(w))
+                .width(s.dp(if (first) w * Tokens.Motion.focusScale else w))
                 .graphicsLayer { alpha = a.value },
             horizontalArrangement = Arrangement.spacedBy(s.dp(Tokens.Space.s3)),
         ) {
@@ -299,26 +318,27 @@ private fun BoxScope.ContentCard(card: ShelfCard.Content, w: Float, h: Float) {
         )
     if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     val progress = item.progress
-    if (progress != null) {
-        // Small scrim behind the bar so it reads on bright art.
-        Box(
-            Modifier.fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        SCRIM_START to Color.Transparent,
-                        1f to Tokens.Palette.scrim,
-                    )
+    // Small scrim behind the bar so it reads on bright art; the empty track keeps every card on
+    // the same baseline.
+    Box(
+        Modifier.fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    SCRIM_START to Color.Transparent,
+                    1f to Tokens.Palette.scrim,
                 )
-        )
-        val inset = s.dp(Tokens.Space.s4)
-        val bar = RoundedCornerShape(s.dp(Tokens.Radius.full))
-        Box(
-            Modifier.align(Alignment.BottomStart)
-                .padding(start = inset, end = inset, bottom = inset)
-                .fillMaxWidth()
-                .height(s.dp(Tokens.Layout.progressHeight))
-                .background(Tokens.Palette.borderStrong, bar)
-        ) {
+            )
+    )
+    val inset = s.dp(Tokens.Space.s4)
+    val bar = RoundedCornerShape(s.dp(Tokens.Radius.full))
+    Box(
+        Modifier.align(Alignment.BottomStart)
+            .padding(start = inset, end = inset, bottom = inset)
+            .fillMaxWidth()
+            .height(s.dp(Tokens.Layout.progressHeight))
+            .background(Tokens.Palette.border, bar)
+    ) {
+        if (progress != null) {
             Box(
                 Modifier.fillMaxHeight()
                     .fillMaxWidth(progress)

@@ -21,6 +21,10 @@ object Backdrop {
     private const val BLUR_RADIUS = 3
     private const val SAMPLES = 48
 
+    /** Luminance range (0..1, gamma space) of the blurred art before the scrim. */
+    const val LUMA_FLOOR = 0.08f
+    const val LUMA_CAP = 0.30f
+
     private val width = (Tokens.Layout.maxWidth / DIVISOR).toInt()
     private val height = width * 9 / 16
 
@@ -95,6 +99,9 @@ object Backdrop {
         val px = IntArray(width * height)
         out.getPixels(px, 0, width, 0, 0, width, height)
         BoxBlur.apply(px, width, height, BLUR_RADIUS)
+        // Clamp the luminance range once: bright art never washes out the text over it and dark
+        // parts of it never become a hard stripe.
+        BoxBlur.compressLuma(px, LUMA_FLOOR, LUMA_CAP)
         // Darken with the scrim token (one layer: the art stays clearly visible, text over it still
         // reads AA) once, instead of a full-screen fill per frame.
         BoxBlur.tint(px, Tokens.Palette.scrim.toArgb(), Tokens.Palette.scrim.alpha)

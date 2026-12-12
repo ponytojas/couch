@@ -81,6 +81,8 @@ right x4, down x3, up x4, left x4 at 0.3 s, 3 s) with `dumpsys meminfo`; jank = 
 | Round 1 build re-measured the same afternoon (noisy TV) | ~665 | 53.4 MB | 3.36% | 5/11/12/25 | n/a |
 | Round 3 (critique round 2 fixed), run A (noisy TV: every cold run +100 ms) | 649.5 (first after install 1069) | 52.8 MB (54.8 / 52.8 / 52.8) | 0.24% (1 of 419) | 5/9/11/14 | 822 KB |
 | Round 3, run B (quiet TV, minutes later, same APK) | 516.5 | 40.0 MB (40.0 / 40.0 / 38.6) | 0.24% (1 of 419) | 6/9/12/14 | 822 KB |
+| Round 4 (critique round 3 fixed), run A (first cold 592, PSS sample high) | 536 | 56.5 MB (57.4 / 56.1 / 56.0) | 0.48% (2 of 418) | 7/10/12/14 | 822 KB |
+| Round 4, run B (same APK, right after) | 527 | 42.9 MB (42.7 / 43.0 / 43.0) | 0.48% (2) | n/a/n/a/13/n/a | 822 KB |
 
 The TV is noisy (AT4K busy in the background, video pipeline active): the same round 1 APK measured 665 ms cold and 3.36%
 janky later that day, so single runs vary by +-100 ms and +-3 points of jank. First cold start after `adb install` is
@@ -129,6 +131,21 @@ always slow (1.0-1.2 s) and counts as one of the ten. Code PSS varies between 2.
 - 14 (progress cards) again uses a temporary local build (`shelf follows row 0 and 1`), not committed:
   `shots/2026-12-12-r3/14-shelf-content-max-temp-build.png`.
 - Performance: no new layers or bitmaps. Run A was slow across the board (TV busy), run B met all budgets.
+
+## Round 4 decisions (2026-12-12, critique round 3)
+
+- Rest dim multiplies towards black (draw rect in `color.dark.bg` at alpha 1 - brightness inside the tile clip), not alpha
+  over the dark background, so light banners read as resting. Luminance cap lowered to 0.4 x restDim (the cap is
+  now `rest x cap / luma`). Shelf cards use the same dim (cards no longer alpha-dimmed); full brightness only on the focused
+  card. Cards without progress draw the empty track (`color.dark.border`, `layout.progressHeight`).
+- Backdrop: `BoxBlur.compressLuma` maps luminance to 0.08..0.30 (gamma space, 60% of the chroma kept) once at blur time, then
+  the baked scrim; a gradient (transparent at 35% of shelfHeight, `color.dark.bg` at shelfHeight, one rect, no layer) fades it
+  out and the area below the shelf is plain `bg`. Worst case: pixel luma 0.30 -> 0.141 after scrim (linear 0.0175);
+  clock `textMuted` 6.2:1, title `text` 14.1:1 (AA needs 4.5 / 3).
+- Labels of first-column tiles/cards are as wide as the lifted bounds (w x focusScale) so they centre on the lifted tile.
+- Empty shelf keeps the "Seguir viendo" subtitle; the smudgy blobs were banner-blur contrast and are flattened by the luma
+  compression.
+- No first-row app has Watch Next content on the TV today (all five show the empty shelf), so no real shelf-card shot.
 
 ## Probes (read-only)
 

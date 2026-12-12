@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
@@ -55,7 +56,8 @@ import kotlin.math.roundToInt
 
 private const val MINUTE_MS = 60_000L
 private const val CANVAS_RATIO = 9f / 16f
-private const val REST_LUMA_CAP = 0.5f
+private const val REST_LUMA_CAP = 0.4f
+private const val FADE_START = 0.35f
 private const val FOCUS_VEIL = 0.12f
 private const val GEAR_SIZE = 0.4f
 private const val GEAR_RING = 0.62f
@@ -199,6 +201,23 @@ private fun BackdropLayer(src: ImageSrc?) {
         if (current == null) drawRect(Tokens.Palette.bg)
         previous?.let { drawImage(it, dstSize = dst) }
         current?.let { drawImage(it, dstSize = dst, alpha = mix.value) }
+        // One long soft fade into the page background at the shelf boundary (no stripe, no layer).
+        val shelfEnd = size.width * Tokens.Layout.shelfHeight / Tokens.Layout.maxWidth
+        drawRect(
+            Brush.verticalGradient(
+                0f to Color.Transparent,
+                FADE_START to Color.Transparent,
+                1f to Tokens.Palette.bg,
+                startY = 0f,
+                endY = shelfEnd,
+            ),
+            size = Size(size.width, shelfEnd),
+        )
+        drawRect(
+            Tokens.Palette.bg,
+            topLeft = Offset(0f, shelfEnd),
+            size = Size(size.width, size.height - shelfEnd),
+        )
     }
 }
 
@@ -286,11 +305,13 @@ private fun GridTile(
                 drawImage(
                     it,
                     dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
-                    alpha = lerp(dim, 1f, p.value),
                 )
-                if (veil > 0f && p.value > 0f) {
-                    drawRect(Tokens.Palette.text, alpha = veil * p.value)
-                }
+            }
+            // Rest dim multiplies towards black (never towards the dark background, which would
+            // turn light banners flat grey).
+            if (p.value < 1f) drawRect(Tokens.Palette.bg, alpha = 1f - lerp(dim, 1f, p.value))
+            if (bmp != null && veil > 0f && p.value > 0f) {
+                drawRect(Tokens.Palette.text, alpha = veil * p.value)
             }
         }
         if (tile == Tile.Settings) Gear()
@@ -305,6 +326,8 @@ private fun GridTile(
         LaunchedEffect(Unit) {
             a.animateTo(1f, tween(Tokens.Motion.fast, easing = Tokens.Motion.standardEasing))
         }
+        // The first column scales from its left edge: centre the label on the lifted bounds.
+        val labelW = if (firstColumn) w * Tokens.Motion.focusScale else w
         Box(
             Modifier.offset {
                     IntOffset(
@@ -312,7 +335,7 @@ private fun GridTile(
                         (y + s.px(h + Metrics.appOverhang + Tokens.Space.s3)).roundToInt(),
                     )
                 }
-                .width(s.dp(w))
+                .width(s.dp(labelW))
                 .graphicsLayer { alpha = a.value * fade() },
             contentAlignment = Alignment.TopCenter,
         ) {
@@ -329,17 +352,14 @@ private fun focusVeil(luma: Float?): Float {
 }
 
 /**
- * Rest opacity of a banner with mean luminance [luma] over the tile body: at most restDim, and low
- * enough that the displayed luminance does not exceed [REST_LUMA_CAP] x restDim (bright banners are
- * dimmed more, so none outshines the focused tile).
+ * Rest brightness (multiplier towards black) of a banner with mean luminance [luma]: at most
+ * restDim, and low enough that the displayed luminance does not exceed [REST_LUMA_CAP] x restDim
+ * (bright banners are dimmed more, so none outshines the focused tile).
  */
 private fun restBrightness(luma: Float?): Float {
     val rest = Tokens.Layout.restDim
-    if (luma == null) return rest
-    val body = Backdrop.lumaOf(Tokens.Palette.surfaceRaised)
-    val target = rest * REST_LUMA_CAP
-    if (luma <= target) return rest
-    return ((target - body) / (luma - body)).coerceIn(rest * rest * rest, rest)
+    if (luma == null || luma <= 0f) return rest
+    return (rest * REST_LUMA_CAP / luma).coerceIn(rest * rest * rest, rest)
 }
 
 /** The Settings tile: one gear glyph, its name only appears in the focus label. */
