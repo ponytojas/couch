@@ -127,6 +127,15 @@ object Tmdb {
     const val PROVIDERS_MOVIE_PATH =
         "/3/watch/providers/movie?language=$LANGUAGE&watch_region=$REGION"
     const val PROVIDERS_TV_PATH = "/3/watch/providers/tv?language=$LANGUAGE&watch_region=$REGION"
+
+    /** Most popular titles of Spain on the given providers (flatrate), TMDB's popularity order. */
+    fun discoverPath(type: MediaType, providerIds: List<Int>) =
+        "/3/discover/${type.path}?language=$LANGUAGE&watch_region=$REGION" +
+            "&with_watch_monetization_types=flatrate&sort_by=popularity.desc" +
+            "&with_watch_providers=${providerIds.joinToString("%7C")}"
+
+    const val PROVIDER_TOP_COUNT = 4
+
     const val TRENDING_PATH = "/3/trending/all/week?language=$LANGUAGE"
 
     private fun encode(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
@@ -253,4 +262,23 @@ object Tmdb {
                 type to id
             }
             .take(TRENDING_COUNT)
+
+    /** `/discover` results as (type, id, popularity); the caller merges movies and series. */
+    fun parseDiscover(type: MediaType, body: String): List<Triple<MediaType, Int, Double>> =
+        Json.parse(body).obj()?.get("results").arr().mapNotNull { r ->
+            val o = r.obj() ?: return@mapNotNull null
+            Triple(
+                type,
+                o["id"].int() ?: return@mapNotNull null,
+                o["popularity"].num() ?: 0.0,
+            )
+        }
+
+    /** Movies and series merged by popularity, at most [PROVIDER_TOP_COUNT]. */
+    fun mergeTop(lists: List<List<Triple<MediaType, Int, Double>>>) =
+        lists
+            .flatten()
+            .sortedByDescending { it.third }
+            .take(PROVIDER_TOP_COUNT)
+            .map { it.first to it.second }
 }

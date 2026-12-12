@@ -99,6 +99,36 @@ class TmdbService(
     }
 
     /**
+     * The most popular titles of Spain on the provider ids (movies and series merged), with their
+     * details; cached with the TTL. Empty without key, ids or network.
+     */
+    fun providerTop(ids: List<Int>): List<Enrichment> {
+        val k = key()?.takeIf { it.isNotBlank() } ?: return emptyList()
+        if (ids.isEmpty()) return emptyList()
+        val tKey = "top:" + ids.joinToString(",")
+        val found: List<Pair<MediaType, Int>> =
+            cache.fresh(tKey)?.value?.let { readIds(it) }
+                ?: run {
+                    val bodies =
+                        MediaType.entries.map { t -> t to fetch(Tmdb.discoverPath(t, ids), k) }
+                    if (bodies.all { it.second == null }) {
+                        cache.read(tKey)?.value?.let { readIds(it) }.orEmpty()
+                    } else {
+                        val top =
+                            Tmdb.mergeTop(
+                                bodies.mapNotNull { (t, b) -> b?.let { Tmdb.parseDiscover(t, it) } }
+                            )
+                        cache.write(
+                            tKey,
+                            top.map { mapOf("t" to it.first.path, "id" to it.second) },
+                        )
+                        top
+                    }
+                }
+        return found.mapNotNull { (type, id) -> details(type, id, k) }
+    }
+
+    /**
      * Watch providers of Spain (movie and tv lists merged), cached for the TTL: the runtime source
      * of the provider ids. Empty without key or network (the fallback ids then apply).
      */

@@ -216,6 +216,60 @@ class ProviderMapTest {
     }
 }
 
+class ProviderTopTest {
+    @Test
+    fun appleTvPlusRenamedOrNotStillMapsToTheAppleApp() {
+        val pkg = "com.apple.atve.sony.appletv"
+        for (name in listOf("Apple TV Plus", "Apple TV+", "Apple TV")) {
+            val table =
+                ProviderMap.table(
+                    ProviderMap.parseProviders(
+                        """{"results":[{"provider_id":350,"provider_name":"$name"}]}"""
+                    )
+                )
+            assertEquals(listOf(pkg), table[350])
+            assertEquals(listOf(350), ProviderMap.idsOf(pkg, table))
+        }
+    }
+
+    @Test
+    fun spanishStreamingAppsAreNamed() {
+        val table =
+            ProviderMap.table(
+                ProviderMap.parseProviders(
+                    """{"results":[{"provider_id":62,"provider_name":"Atresplayer"},
+                       {"provider_id":541,"provider_name":"RTVE Play"}]}"""
+                )
+            )
+        assertEquals(listOf("com.antena3.atresplayer.tv"), table[62])
+        assertTrue("rtve.tablet.android" in table.getValue(541))
+    }
+
+    @Test
+    fun discoverIsMergedByPopularity() {
+        val tv = """{"results":[{"id":1,"popularity":50.5},{"id":2,"popularity":10.0}]}"""
+        val movie = """{"results":[{"id":3,"popularity":70.0},{"id":4,"popularity":1.0}]}"""
+        val top =
+            Tmdb.mergeTop(
+                listOf(
+                    Tmdb.parseDiscover(MediaType.TV, tv),
+                    Tmdb.parseDiscover(MediaType.MOVIE, movie),
+                )
+            )
+        assertEquals(
+            listOf(
+                MediaType.MOVIE to 3,
+                MediaType.TV to 1,
+                MediaType.TV to 2,
+                MediaType.MOVIE to 4,
+            ),
+            top,
+        )
+        val path = Tmdb.discoverPath(MediaType.TV, listOf(350, 2))
+        assertTrue("with_watch_providers=350%7C2" in path && "watch_region=ES" in path)
+    }
+}
+
 class TmdbCacheTest {
     private fun dir() =
         File.createTempFile("tmdb", "").let {

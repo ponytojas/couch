@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.ponytojas.couch.R
+import dev.ponytojas.couch.core.ArtPolicy
 import dev.ponytojas.couch.core.ContinueWatching
 import dev.ponytojas.couch.core.Dir
 import dev.ponytojas.couch.core.DockOrder
@@ -173,6 +174,9 @@ class HomeState(
     private var enrichments by mutableStateOf<Map<String, Looked>>(emptyMap())
     private var trending by mutableStateOf<List<Enrichment>>(emptyList())
 
+    /** Per provider app: its most popular titles in Spain (movies and series), best first. */
+    private var providerTops by mutableStateOf<Map<String, List<Enrichment>>>(emptyMap())
+
     /** TMDB provider id to the packages that play it (runtime list over the fallback ids). */
     private var providerTable by mutableStateOf(ProviderMap.FALLBACK)
 
@@ -184,6 +188,7 @@ class HomeState(
     var shelfPkg by mutableStateOf<String?>(null)
         private set
 
+    private var leftFirstApp by mutableStateOf(false)
     private var editBackup: List<String>? = null
     private var okLong = false
     private var lastLoad = mutableLongStateOf(0L)
@@ -231,13 +236,21 @@ class HomeState(
         if (safeMode) return@derivedStateOf emptyList()
         val byPkg = visibleApps.associateBy { it.pkg }
         val watching = continueWatching.mapTo(HashSet()) { Tmdb.normalize(it.title) }
-        trending.mapNotNull { e ->
+        val fromTrending = trending.mapNotNull { e ->
             val pkg =
                 ProviderMap.resolve(e.providers, byPkg.keys, providerTable)
                     ?: return@mapNotNull null
-            if (e.backdrop == null || Tmdb.normalize(e.title) in watching) return@mapNotNull null
             Recommendation(e, byPkg.getValue(pkg))
         }
+        // Trending is worldwide and short, so a provider with little in it (Apple TV+) gets its
+        // own most popular titles in Spain too.
+        val fromProviders = providerTops.flatMap { (pkg, list) ->
+            val app = byPkg[pkg] ?: return@flatMap emptyList()
+            list.map { Recommendation(it, app) }
+        }
+        (fromTrending + fromProviders)
+            .filter { it.e.backdrop != null && Tmdb.normalize(it.e.title) !in watching }
+            .distinctBy { it.e.type to it.e.id }
     }
 
     /**
@@ -283,7 +296,10 @@ class HomeState(
      */
     private fun restItem(): WatchNextItem? {
         val app = dockApp ?: return null
-        if (app.pkg == visibleApps.firstOrNull()?.pkg) return continueWatching.firstOrNull()
+        // Opening the home screen on the first app shows the latest item of any app; once focus
+        // has been elsewhere the first app shows its own content (or its provider hero).
+        if (app.pkg == visibleApps.firstOrNull()?.pkg && !leftFirstApp)
+            return continueWatching.firstOrNull()
         val inst = installed
         return continueWatching.firstOrNull { LaunchPolicy.targetPackage(it.pkg, inst) == app.pkg }
     }
@@ -321,9 +337,12 @@ class HomeState(
     private fun dockHero(): HeroSpec {
         val app = dockApp
         if (app != null && enrichActive) {
-            val top = trending.firstOrNull {
-                it.backdrop != null && ProviderMap.plays(it.providers, app.pkg, providerTable)
-            }
+            val top =
+                providerTops[app.pkg]?.firstOrNull { it.backdrop != null }
+                    ?: trending.firstOrNull {
+                        it.backdrop != null &&
+                            ProviderMap.plays(it.providers, app.pkg, providerTable)
+                    }
             if (top != null) return heroOf(Recommendation(top, app))
         }
         return HeroSpec(app?.label, banner = bannerOf(app), keepArt = true)
@@ -347,6 +366,9 @@ class HomeState(
             it.pkg == LaunchPolicy.targetPackage(item.pkg, installed)
         }
         val banner = bannerOf(owner ?: dockApp)
+        if (ArtPolicy.lowRes(owner?.pkg ?: item.pkg)) {
+            return HeroSpec(item.title, meta = item.episodeLine, banner = banner, keepArt = true)
+        }
         val own = item.artUri?.let { ImageSrc.Uri(it) }
         if (!enrichActive) {
             return HeroSpec(
@@ -419,7 +441,8 @@ class HomeState(
 
     /** Looks up [item] on TMDB once (and again after a failure), off the main thread. */
     suspend fun ensureEnriched(item: WatchNextItem?) {
-        if (item == null || !enrichActive || looked(item) != null) return
+        if (item == null || !enrichActive || ArtPolicy.lowRes(item.pkg) || looked(item) != null)
+            return
         if (!asked.add(item.key())) return
         try {
             val e =
@@ -498,6 +521,7 @@ class HomeState(
         if (Secrets.tmdbKey() == null) {
             tmdbState = KeyState.NONE
             trending = emptyList()
+            providerTops = emptyMap()
             enrichments = emptyMap()
             return
         }
@@ -506,6 +530,7 @@ class HomeState(
         tmdbState = st
         if (st == KeyState.INVALID) {
             trending = emptyList()
+            providerTops = emptyMap()
             return
         }
         withContext(Dispatchers.IO) {
@@ -516,6 +541,18 @@ class HomeState(
                 }
             }
             .let { providerTable = ProviderMap.table(it) }
+        val table = providerTable
+        providerTops =
+            try {
+                withContext(Dispatchers.IO) {
+                    visibleApps
+                        .filter { ProviderMap.isProviderApp(it.pkg) }
+                        .associate { it.pkg to tmdb.providerTop(ProviderMap.idsOf(it.pkg, table)) }
+                        .filterValues { it.isNotEmpty() }
+                }
+            } catch (_: Throwable) {
+                emptyMap()
+            }
         trending =
             try {
                 withContext(Dispatchers.IO) { tmdb.trending() }
@@ -552,6 +589,7 @@ class HomeState(
     private fun syncShelf(immediate: Boolean = false) {
         val key = (focusedTile as? Tile.App)?.app?.pkg ?: return
         if (nav.row(focus.index) != 0 || key == shelfPkg) return
+        if (key != visibleApps.firstOrNull()?.pkg) leftFirstApp = true
         shelfJob?.cancel()
         if (immediate || shelfPkg == null) {
             shelfPkg = key

@@ -23,6 +23,9 @@ object ProviderMap {
             "com.movistarplus.tv" to listOf("Movistar Plus+", "Movistar Plus"),
             "com.skyshowtime.skyshowtime.android" to listOf("SkyShowtime"),
             "com.crunchyroll.crunchyroid" to listOf("Crunchyroll"),
+            "com.antena3.atresplayer.tv" to listOf("Atresplayer", "Atres Player", "ATRESplayer"),
+            "rtve.tablet.android" to listOf("RTVE Play", "RTVE", "RTVEPlay"),
+            "com.rtve.androidtv" to listOf("RTVE Play", "RTVE", "RTVEPlay"),
         )
 
     /** The ids TMDB used when this was written; replaced by the runtime table. */
@@ -71,6 +74,10 @@ object ProviderMap {
         installed: Set<String>,
         table: Map<Int, List<String>> = FALLBACK,
     ): String? = providers.firstNotNullOfOrNull { id -> table[id]?.firstOrNull { it in installed } }
+
+    /** Every TMDB provider id [pkg] plays, in id order. */
+    fun idsOf(pkg: String, table: Map<Int, List<String>> = FALLBACK): List<Int> =
+        table.filterValues { pkg in it }.keys.sorted()
 
     /** True when one of [providers] is played by [pkg]. */
     fun plays(providers: List<Int>, pkg: String, table: Map<Int, List<String>> = FALLBACK) =

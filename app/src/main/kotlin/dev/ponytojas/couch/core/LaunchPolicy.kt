@@ -34,3 +34,15 @@ object LaunchPolicy {
     /** A link may only run when it resolves into the expected package. */
     fun mayLaunch(resolvedPackage: String?, expected: String): Boolean = resolvedPackage == expected
 }
+
+/**
+ * Apps whose Continue Watching art is a low-resolution video thumbnail. They never head the screen
+ * with it (the previous picture stays, only the title changes) and are not looked up on TMDB; their
+ * cards keep the thumbnail at card size.
+ */
+object ArtPolicy {
+    val LOW_RES: Set<String> =
+        setOf("com.google.android.youtube.tv", "com.google.android.youtube.tvmusic")
+
+    fun lowRes(pkg: String?) = pkg != null && pkg in LOW_RES
+}

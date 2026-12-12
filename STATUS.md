@@ -284,6 +284,20 @@ pair), so no budget was missed and the fixed last-watched fallback was not neede
 |---|---|---|---|---|---|---|---|
 | Round 9, bench2/jank2/herotest | 452 (439-467) | 41.3 / 48.7 / 39.7 MB | 0.00% (0 of 58) | 6/7/9/10 | 962 KB | 0.59% (1 of 169) | 765 frames, 0 janky, 5/7/7/9, PSS 40.1 MB |
 
+## Round 10 (2026-12-12): Apple TV hero, YouTube art policy
+
+- Apple TV failure: the package and name mapping were fine ("com.apple.atve.sony.appletv" matches "Apple TV", "Apple TV+"
+  and "Apple TV Plus"). Cause: heroes and recommendations came only from the worldwide top 20 of `/trending/all/week`, which
+  rarely contains an Apple TV+ title, so the app had no hero and no cards; and the first dock app always showed the latest
+  item of any app, so Apple TV (first) never showed its own. Fix: per provider app the most popular flatrate titles in Spain
+  (`/discover/{movie,tv}?watch_region=ES&with_watch_providers=<ids>&sort_by=popularity.desc`, merged, top 4, cached 12 h)
+  feed the dock hero and the content-row recommendations; the first app shows the latest item only until focus has left it.
+  Names added for Atresplayer and RTVE Play. Tests: ProviderTopTest, ArtPolicyTest.
+- `ArtPolicy.LOW_RES` (YouTube, YouTube Music): their items never head the screen with the thumbnail and are not looked up
+  on TMDB; hero keeps the previous picture, title in font.display; cards keep the thumbnail.
+- Bench (couch as HOME): PSS 51.9-52.6 MB, 0 of 58 janky, 6/7/9/11 ms; herotest 728 frames, 0 janky, 5/6/7/9, PSS 42.3 MB.
+  bench2's cold-start numbers are not comparable now (couch is HOME and stays resident; TotalTime 0-85 ms).
+
 ## Probes (read-only)
 
 - `wm size` 1920x1080 (physical); `wm density` physical 320, override 290 (effective 290 dpi, so 1 dp = 1.8125 px,
