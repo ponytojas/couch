@@ -39,7 +39,7 @@ class TmdbService(
                 r.code == HTTP_UNAUTHORIZED || r.code == HTTP_FORBIDDEN -> KeyState.INVALID
                 else -> KeyState.OFFLINE
             }
-        } catch (_: IOException) {
+        } catch (_: Exception) {
             KeyState.OFFLINE
         }
     }
@@ -189,8 +189,8 @@ class TmdbService(
     private fun fetch(path: String, k: String): String? =
         try {
             call(path, k).takeIf { it.code == HTTP_OK }?.body
-        } catch (_: IOException) {
-            null
+        } catch (_: Exception) {
+            null // IOException (offline, timeout) or anything else odd: never crash the launcher
         }
 
     private fun call(path: String, k: String): HttpResponse {

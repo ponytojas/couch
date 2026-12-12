@@ -522,4 +522,39 @@ class TmdbServiceTest {
         s2.validateCached()
         assertEquals(2, off.calls.size)
     }
+
+    @Test
+    fun errorStatusesTimeoutsAndGarbageNeverThrowOrGetCached() {
+        for (status in listOf(401, 429, 500, 503)) {
+            val http = Fake(mutableMapOf(search to HttpResponse(status, "{}")))
+            val s = service(http, "abc")
+            assertNull(s.enrich(q))
+        }
+        val bad = Fake(mutableMapOf(search to HttpResponse(200, "<html>not json")))
+        assertNull(service(bad, "abc").enrich(q))
+        val truncated = Fake(mutableMapOf(search to HttpResponse(200, "{\"results\":[{\"id\":")))
+        assertNull(service(truncated, "abc").enrich(q))
+        val timeout =
+            object : HttpGet {
+                override fun get(url: String, bearer: String?): HttpResponse =
+                    throw java.net.SocketTimeoutException("slow")
+            }
+        assertNull(
+            TmdbService(timeout, TmdbCache(File.createTempFile("tmp", "").also { it.delete() })) {
+                    "abc"
+                }
+                .enrich(q)
+        )
+        val odd =
+            object : HttpGet {
+                override fun get(url: String, bearer: String?): HttpResponse =
+                    throw IllegalStateException("odd")
+            }
+        val svc =
+            TmdbService(odd, TmdbCache(File.createTempFile("tmp", "").also { it.delete() })) {
+                "abc"
+            }
+        assertNull(svc.enrich(q))
+        assertEquals(KeyState.OFFLINE, svc.validate())
+    }
 }

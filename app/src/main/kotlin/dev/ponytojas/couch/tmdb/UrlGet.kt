@@ -20,9 +20,17 @@ object UrlGet : HttpGet {
             if (bearer != null) c.setRequestProperty("Authorization", "Bearer $bearer")
             val code = c.responseCode
             if (code != HttpURLConnection.HTTP_OK) return HttpResponse(code, "")
-            val body = c.inputStream.use { it.readBytes() }
-            if (body.size > MAX_BODY) return HttpResponse(code, "")
-            return HttpResponse(code, String(body, Charsets.UTF_8))
+            val out = java.io.ByteArrayOutputStream()
+            c.inputStream.use { input ->
+                val buf = ByteArray(8 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    if (out.size() > MAX_BODY) return HttpResponse(code, "") // never read it all
+                }
+            }
+            return HttpResponse(code, out.toString(Charsets.UTF_8.name()))
         } finally {
             c.disconnect()
         }

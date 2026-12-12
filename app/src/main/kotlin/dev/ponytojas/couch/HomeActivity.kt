@@ -39,6 +39,17 @@ class HomeActivity : ComponentActivity() {
             override fun onChange(selfChange: Boolean) = state.scheduleReload()
         }
 
+    /** Apps installed, updated or removed while couch rests: the dock and grid follow at once. */
+    private val packages =
+        object : android.content.BroadcastReceiver() {
+            override fun onReceive(
+                context: android.content.Context,
+                intent: android.content.Intent,
+            ) {
+                state.refreshApps()
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as CouchApp
@@ -81,6 +92,17 @@ class HomeActivity : ComponentActivity() {
                 state.reloadTmdb()
             }
         }
+        try {
+            registerReceiver(
+                packages,
+                android.content.IntentFilter().apply {
+                    addAction(android.content.Intent.ACTION_PACKAGE_ADDED)
+                    addAction(android.content.Intent.ACTION_PACKAGE_REMOVED)
+                    addAction(android.content.Intent.ACTION_PACKAGE_REPLACED)
+                    addDataScheme("package")
+                },
+            )
+        } catch (_: Throwable) {}
         if (!app.safeMode) {
             try {
                 contentResolver.registerContentObserver(
@@ -132,6 +154,9 @@ class HomeActivity : ComponentActivity() {
 
     override fun onDestroy() {
         contentResolver.unregisterContentObserver(observer)
+        try {
+            unregisterReceiver(packages)
+        } catch (_: Throwable) {}
         scope.cancel()
         super.onDestroy()
     }
