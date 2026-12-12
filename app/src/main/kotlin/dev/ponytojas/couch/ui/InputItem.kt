@@ -75,14 +75,14 @@ internal fun InputItem(
             Tokens.Type.md,
             ink.copy(alpha = ink.alpha * fade),
             weight = if (selected) Tokens.Type.weight_medium else Tokens.Type.weight_regular,
-            modifier = Modifier.weight(1f, fill = false),
+            modifier = Modifier.weight(1f, fill = trailing != null && note == null),
         )
         if (note != null) {
             Spacer(Modifier.width(s.dp(Tokens.Space.s2)))
             CText(note, Tokens.Type.sm, Tokens.Palette.textMuted)
         }
         if (trailing != null) {
-            Spacer(Modifier.weight(1f))
+            if (note != null) Spacer(Modifier.weight(1f))
             Spacer(Modifier.width(s.dp(Tokens.Space.s3)))
             CText(trailing, Tokens.Type.sm, Tokens.Palette.textMuted)
         }

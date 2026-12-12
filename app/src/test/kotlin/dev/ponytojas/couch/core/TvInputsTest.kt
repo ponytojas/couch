@@ -129,4 +129,25 @@ class TvInputsTest {
         )
         assertEquals(0x14000000, InputLaunch.FLAGS)
     }
+
+    private fun named(n: Int, label: String) =
+        SystemInput("$ext/HW$n", label, InputKind.HDMI, InputSignal.CONNECTED, port = n)
+
+    @Test
+    fun sameLabelOnTwoPortsGetsThePortAppended() {
+        val list =
+            InputList.merge(
+                listOf(named(2, "Juego"), named(3, "XBOX"), named(4, "Juego")),
+                emptyMap(),
+            )
+        assertEquals(listOf("Juego · HDMI 2", "XBOX", "Juego · HDMI 4"), list.map { it.display })
+        assertEquals(listOf("Juego", "XBOX", "Juego"), list.map { it.name })
+    }
+
+    @Test
+    fun aCustomNameMeansNoSuffix() {
+        val m = mapOf("$ext/HW4" to InputOverride(name = "Switch"))
+        val list = InputList.merge(listOf(named(2, "Juego"), named(4, "Juego")), m)
+        assertEquals(listOf("Juego", "Switch"), list.map { it.display })
+    }
 }

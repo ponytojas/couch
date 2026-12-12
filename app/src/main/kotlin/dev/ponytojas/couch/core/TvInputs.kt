@@ -25,6 +25,8 @@ data class SystemInput(
     val signal: InputSignal,
     val parentId: String? = null,
     val hasChannels: Boolean = false,
+    /** HDMI port number the input sits on (itself or behind a CEC device), when known. */
+    val port: Int? = null,
 )
 
 /** The user's changes to one input: a name of their own and/or hidden from the panel. */
@@ -41,6 +43,8 @@ data class TvInput(
     val kind: InputKind,
     val signal: InputSignal,
     val hidden: Boolean,
+    /** [name] as listed: two unnamed inputs with the same label get their port appended. */
+    val display: String = name,
 )
 
 /** Overrides in one preference string: `id TAB hidden(0|1) TAB name` per line. */
@@ -87,11 +91,24 @@ object InputList {
     }
 
     /** System list plus the user's changes (in system order); names fall back to the system's. */
-    fun merge(system: List<SystemInput>, overrides: Map<String, InputOverride>): List<TvInput> =
-        collapse(system).map {
-            val o = overrides[it.id] ?: InputOverride()
-            TvInput(it.id, o.name ?: it.label, it.label, it.kind, it.signal, o.hidden)
+    fun merge(system: List<SystemInput>, overrides: Map<String, InputOverride>): List<TvInput> {
+        val entries =
+            collapse(system).map {
+                val o = overrides[it.id] ?: InputOverride()
+                it to TvInput(it.id, o.name ?: it.label, it.label, it.kind, it.signal, o.hidden)
+            }
+        val groups = entries.groupBy { it.second.name.lowercase() }
+        return entries.map { (src, input) ->
+            val same = groups.getValue(input.name.lowercase())
+            val unnamed = same.all { overrides[it.first.id]?.name == null }
+            if (unnamed && same.size > 1 && src.port != null)
+                input.copy(display = disambiguate(input.name, src.port))
+            else input
         }
+    }
+
+    /** "Juego" on port 2 becomes "Juego · HDMI 2". */
+    fun disambiguate(name: String, port: Int) = "$name · HDMI $port"
 
     fun visible(list: List<TvInput>) = list.filterNot { it.hidden }
 }

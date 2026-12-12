@@ -432,3 +432,13 @@ pair), so no budget was missed and the fixed last-watched fallback was not neede
 2. Phase 1: Top Shelf + app grid (tvOS layout), Continue Watching, HOME + rollback; launch via the per-app strategy above.
 
 - 2026-12-12: backdrop luminance compression bounded the chroma offset (saturated low-luma pixels showed as blue dots on the AT4K backdrop); regression test in BoxBlurTest.
+
+### Round 14 follow-up (2026-12-12)
+
+- Settings panel and pill panel are now near-opaque (`surface` at 0.96 alpha, hairline rim), clipped to their
+  bounds, scrolling inside; nothing from the row, dock or hero shows through. The pill panel is capped at 55% of the
+  height so it ends above the first content row.
+- Removed the obsolete "Launcher" section of the settings panel (row, action, strings, home.sh at4k hint). The
+  crash-loop card (`card_switch_*`) still uses `Launcher.switchLauncher()`; left as is.
+- Two unnamed inputs with the same label get the port appended ("Juego · HDMI 2"); `TvInput.display`, tests in
+  TvInputsTest. The rename dialog still starts from the real name. Shots 10-14.

@@ -25,10 +25,7 @@
     <string name="panel_title">Ajustes</string>
     <string name="panel_hidden_apps">Apps ocultas</string>
     <string name="panel_no_hidden">No hay apps ocultas. Oculta una con Menú al ordenar la cuadrícula.</string>
-    <string name="panel_launcher">Launcher</string>
     <string name="panel_show_app">Mostrar %1$s</string>
-    <string name="panel_switch_launcher">Cambiar a otro launcher</string>
-    <string name="panel_fallback">Si no funciona, ejecuta scripts/home.sh at4k desde un ordenador.</string>
     <string name="panel_back">Atrás cierra este panel.</string>
     <string name="rec_available">Disponible en %1$s</string>
     <string name="pill_tv_settings">Ajustes de la TV</string>

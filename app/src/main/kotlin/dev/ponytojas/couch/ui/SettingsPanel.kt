@@ -2,6 +2,7 @@ package dev.ponytojas.couch.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import dev.ponytojas.couch.R
 import dev.ponytojas.couch.gen.Tokens
@@ -34,7 +36,10 @@ private const val PANEL_CARDS = 3f
 /** Share of the screen height the panel may take before it scrolls. */
 private const val PANEL_MAX_HEIGHT = 0.9f
 
-/** Overlay panel (the second glass layer): hidden apps and the way back to another launcher. */
+/** Near-opaque: nothing behind the panel (cards, hero title) may show through the text. */
+internal const val PANEL_OPACITY = 0.96f
+
+/** Overlay panel (the second glass layer): hidden apps, TMDB key, rotation, TV inputs. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SettingsPanel(state: HomeState) {
@@ -44,12 +49,16 @@ fun SettingsPanel(state: HomeState) {
         contentAlignment = Alignment.Center,
     ) {
         // The panel never outgrows the screen: it scrolls to keep the selected row in view.
+        val shape = RoundedCornerShape(s.dp(Tokens.Radius.xl))
         Column(
             Modifier.width(s.dp(Tokens.Layout.tileCard.w * PANEL_CARDS))
                 .heightIn(max = maxHeight * PANEL_MAX_HEIGHT)
-                .background(Tokens.Palette.glass, RoundedCornerShape(s.dp(Tokens.Radius.xl)))
+                .clip(shape)
+                .background(Tokens.Palette.surface.copy(alpha = PANEL_OPACITY), shape)
+                .border(s.dp(Tokens.Border.thin), Tokens.Palette.glassEdge, shape)
+                .padding(vertical = s.dp(Tokens.Space.s12))
                 .verticalScroll(rememberScrollState())
-                .padding(s.dp(Tokens.Space.s12))
+                .padding(horizontal = s.dp(Tokens.Space.s12))
         ) {
             CText(
                 stringResource(R.string.panel_title),
@@ -100,15 +109,6 @@ fun SettingsPanel(state: HomeState) {
                         )
                         Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
                     }
-                    SettingsRow.SwitchLauncher -> {
-                        Spacer(Modifier.height(s.dp(Tokens.Space.s6)))
-                        CText(
-                            stringResource(R.string.panel_launcher),
-                            Tokens.Type.sm,
-                            Tokens.Palette.textMuted,
-                        )
-                        Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
-                    }
                     is SettingsRow.Input ->
                         if (i == 0 || rows[i - 1] !is SettingsRow.Input) {
                             Spacer(Modifier.height(s.dp(Tokens.Space.s6)))
@@ -139,7 +139,6 @@ fun SettingsPanel(state: HomeState) {
                                 stringResource(R.string.panel_rotation_off)
                             else
                                 stringResource(R.string.panel_rotation_every, state.rotationSeconds)
-                        SettingsRow.SwitchLauncher -> stringResource(R.string.panel_switch_launcher)
                     }
                 val selected = i == state.settingsIndex
                 val view = remember { BringIntoViewRequester() }
@@ -148,7 +147,7 @@ fun SettingsPanel(state: HomeState) {
                     if (row is SettingsRow.Input) {
                         val input = row.input
                         InputItem(
-                            input.name,
+                            input.display,
                             input.kind,
                             selected,
                             trailing =
@@ -161,13 +160,6 @@ fun SettingsPanel(state: HomeState) {
                     }
                 }
             }
-            Spacer(Modifier.height(s.dp(Tokens.Space.s4)))
-            CText(
-                stringResource(R.string.panel_fallback),
-                Tokens.Type.sm,
-                Tokens.Palette.textMuted,
-                maxLines = 2,
-            )
             Spacer(Modifier.height(s.dp(Tokens.Space.s4)))
             CText(stringResource(R.string.panel_back), Tokens.Type.sm, Tokens.Palette.textMuted)
         }

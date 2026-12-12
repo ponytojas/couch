@@ -52,8 +52,15 @@ class TvInputSource(private val context: Context) {
             signal = if (kind == InputKind.LIVE_TV) InputSignal.UNKNOWN else signal,
             parentId = info.parentId,
             hasChannels = kind == InputKind.LIVE_TV && firstChannel(info.id) != null,
+            port = if (kind == InputKind.LIVE_TV) null else port(info),
         )
     }
+
+    /** The HDMI port, from the port input's id (`.../HW2`) or, for a CEC device, its parent's. */
+    private fun port(info: TvInputInfo): Int? =
+        listOfNotNull(info.id, info.parentId).firstNotNullOfOrNull {
+            Regex("""/HW(\d+)$""").find(it)?.groupValues?.get(1)?.toIntOrNull()
+        }
 
     private fun isHdmi(info: TvInputInfo) =
         info.type == TvInputInfo.TYPE_HDMI || info.parentId != null

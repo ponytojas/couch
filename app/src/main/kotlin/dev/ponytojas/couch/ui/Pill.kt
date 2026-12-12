@@ -3,17 +3,25 @@ package dev.ponytojas.couch.ui
 import android.graphics.BitmapFactory
 import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -168,62 +176,71 @@ private fun Avatar(bmp: ImageBitmap?, size: Float) {
  * "Entradas" section with the TV's inputs. Same glass as the pill; the selected entry carries the
  * small accent mark.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PillPanel(state: HomeState, hero: Hero) {
     val s = LocalScale.current
     val shape = RoundedCornerShape(s.dp(Tokens.Radius.lg))
     var at by remember { mutableStateOf(Offset.Zero) }
-    Box(
+    BoxWithConstraints(
         Modifier.padding(
             top = s.dp(Tokens.Layout.pillHeight * Tokens.Motion.focusScale + Tokens.Space.s3)
         )
     ) {
+        // Never taller than the space above the first content row; longer lists scroll.
         Column(
             Modifier.width(s.dp(Tokens.Layout.tileCard.w * PANEL_WIDTH))
+                .heightIn(max = maxHeight * PANEL_MAX_HEIGHT)
                 .onGloballyPositioned { at = it.positionInRoot() }
                 .clip(shape)
                 .drawBehind {
                     drawGlassBacking(hero.current, s, at.x, at.y)
-                    drawRect(Tokens.Palette.glass)
+                    drawRect(Tokens.Palette.surface.copy(alpha = PANEL_OPACITY))
                 }
                 .border(s.dp(Tokens.Border.thin), Tokens.Palette.glassEdge, shape)
+                .verticalScroll(rememberScrollState())
                 .padding(s.dp(Tokens.Space.s3))
         ) {
             state.panelEntries.forEachIndexed { i, entry ->
                 val selected = i == state.panelIndex
-                when (entry) {
-                    PanelEntry.TvSettings ->
-                        SettingsItem(stringResource(R.string.pill_tv_settings), selected)
-                    PanelEntry.CouchSettings ->
-                        SettingsItem(stringResource(R.string.pill_couch_settings), selected)
-                    is PanelEntry.Input -> {
-                        if (i == FIRST_INPUT) {
-                            Spacer(Modifier.height(s.dp(Tokens.Space.s3)))
-                            CText(
-                                stringResource(R.string.pill_inputs),
-                                Tokens.Type.sm,
-                                Tokens.Palette.textMuted,
-                                modifier =
-                                    Modifier.padding(
-                                        start = s.dp(Tokens.Space.s6),
-                                        bottom = s.dp(Tokens.Space.s2),
-                                    ),
+                val view = remember { BringIntoViewRequester() }
+                LaunchedEffect(selected) { if (selected) view.bringIntoView() }
+                Column(Modifier.fillMaxWidth().bringIntoViewRequester(view)) {
+                    when (entry) {
+                        PanelEntry.TvSettings ->
+                            SettingsItem(stringResource(R.string.pill_tv_settings), selected)
+                        PanelEntry.CouchSettings ->
+                            SettingsItem(stringResource(R.string.pill_couch_settings), selected)
+                        is PanelEntry.Input -> {
+                            if (i == FIRST_INPUT) {
+                                Spacer(Modifier.height(s.dp(Tokens.Space.s3)))
+                                CText(
+                                    stringResource(R.string.pill_inputs),
+                                    Tokens.Type.sm,
+                                    Tokens.Palette.textMuted,
+                                    modifier =
+                                        Modifier.padding(
+                                            start = s.dp(Tokens.Space.s6),
+                                            bottom = s.dp(Tokens.Space.s2),
+                                        ),
+                                )
+                            }
+                            val input = entry.input
+                            InputItem(
+                                input.display,
+                                input.kind,
+                                selected,
+                                trailing =
+                                    when (input.signal) {
+                                        InputSignal.DISCONNECTED ->
+                                            stringResource(R.string.input_no_signal)
+                                        InputSignal.STANDBY ->
+                                            stringResource(R.string.input_standby)
+                                        else -> null
+                                    },
+                                dim = input.signal == InputSignal.DISCONNECTED,
                             )
                         }
-                        val input = entry.input
-                        InputItem(
-                            input.name,
-                            input.kind,
-                            selected,
-                            trailing =
-                                when (input.signal) {
-                                    InputSignal.DISCONNECTED ->
-                                        stringResource(R.string.input_no_signal)
-                                    InputSignal.STANDBY -> stringResource(R.string.input_standby)
-                                    else -> null
-                                },
-                            dim = input.signal == InputSignal.DISCONNECTED,
-                        )
                     }
                 }
             }
@@ -241,7 +258,13 @@ private fun PillPanel(state: HomeState, hero: Hero) {
 }
 
 /** The two settings come first; the inputs start at this entry. */
+/**
+ * Share of the height available under the pill: it ends above the first content row (which starts
+ * at about two thirds of the screen).
+ */
+private const val PANEL_MAX_HEIGHT = 0.55f
+
 private const val FIRST_INPUT = 2
 
-/** Panel width in tile-card widths (room for "PlayStation 4" and "Sin señal"). */
-private const val PANEL_WIDTH = 1.2f
+/** Panel width in tile-card widths (room for "Juego · HDMI 2" and "En espera"). */
+private const val PANEL_WIDTH = 1.5f

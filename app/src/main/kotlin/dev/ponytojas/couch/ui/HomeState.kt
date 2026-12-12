@@ -106,8 +106,6 @@ sealed interface SettingsRow {
 
     /** One TV input: OK renames it, MENU hides or shows it in the pill panel. */
     data class Input(val input: TvInput) : SettingsRow
-
-    data object SwitchLauncher : SettingsRow
 }
 
 /** One item of a dock app's rest-hero rotation. */
@@ -283,8 +281,7 @@ class HomeState(
         hiddenApps.map { SettingsRow.Unhide(it) } +
             SettingsRow.TmdbKey +
             SettingsRow.Rotation +
-            allInputs.map { SettingsRow.Input(it) } +
-            SettingsRow.SwitchLauncher
+            allInputs.map { SettingsRow.Input(it) }
     }
 
     val focusedTile: Tile?
@@ -1025,7 +1022,6 @@ class HomeState(
                     setOverride(input.id) { it.copy(name = InputOverrides.clean(text)) }
                 }
             }
-            SettingsRow.SwitchLauncher -> launcher.switchLauncher()
             null -> Unit
         }
     }
