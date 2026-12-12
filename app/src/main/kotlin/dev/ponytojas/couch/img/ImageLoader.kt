@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.Process
 import android.util.LruCache
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.createBitmap
@@ -68,7 +69,18 @@ object ImageLoader {
         }
 
     private val dispatcher =
-        Executors.newFixedThreadPool(3) { r -> Thread(r, "couch-img").apply { isDaemon = true } }
+        Executors.newFixedThreadPool(3) { r ->
+                Thread(
+                        {
+                            // Decoding and blurring must never compete with the UI and render
+                            // threads.
+                            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                            r.run()
+                        },
+                        "couch-img",
+                    )
+                    .apply { isDaemon = true }
+            }
             .asCoroutineDispatcher()
 
     fun init(context: Context) {
@@ -105,7 +117,10 @@ object ImageLoader {
     /** UI hidden: keep a quarter of the cache; background or worse: drop everything. */
     fun onTrimMemory(level: Int) {
         when {
-            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> memory.evictAll()
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
+                memory.evictAll()
+                Backdrop.trim()
+            }
             level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ->
                 memory.trimToSize(MEMORY_CAP / 4)
         }
@@ -113,7 +128,13 @@ object ImageLoader {
 
     // ---- apps -------------------------------------------------------------------------------
 
-    private fun loadApp(src: ImageSrc.App, w: Int, h: Int): Bitmap? {
+    private fun loadApp(src: ImageSrc.App, w: Int, h: Int): Bitmap {
+        val soft = drawApp(src, w, h)
+        Backdrop.offer(src, soft)
+        return toHardware(soft)
+    }
+
+    private fun drawApp(src: ImageSrc.App, w: Int, h: Int): Bitmap {
         val pm = appContext.packageManager
         val info = pm.getActivityInfo(src.component, 0)
         val banner = info.loadBanner(pm)
@@ -131,7 +152,44 @@ object ImageLoader {
             icon.setBounds(left, top, left + side, top + side)
             icon.draw(canvas)
         }
-        return toHardware(soft)
+        return soft
+    }
+
+    /** Runs [block] on the image worker threads (no extra thread pool for pixel work). */
+    suspend fun <T> onWorker(block: () -> T): T = withContext(dispatcher) { block() }
+
+    /**
+     * Software (CPU-readable) bitmap for pixel work such as the backdrop blur. Not kept in the
+     * memory cache; the disk cache is shared with [load].
+     */
+    suspend fun loadSoft(src: ImageSrc, w: Int, h: Int): Bitmap? =
+        withContext(dispatcher) {
+            try {
+                when (src) {
+                    is ImageSrc.App -> drawApp(src, w, h)
+                    is ImageSrc.Uri -> loadUriSoft(src, w, h)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+    private suspend fun loadUriSoft(src: ImageSrc.Uri, w: Int, h: Int): Bitmap? {
+        val file = File(diskDir, hash(memKey(src, w, h)))
+        if (file.exists()) {
+            BitmapFactory.decodeFile(file.path)?.let {
+                file.setLastModified(System.currentTimeMillis())
+                return it
+            }
+            file.delete()
+        }
+        val bytes = fetch(src.uri) ?: return null
+        currentCoroutineContext().ensureActive()
+        val soft = decodeScaled(bytes, w, h) ?: return null
+        writeDisk(file, soft)
+        return soft
     }
 
     private const val ICON_FRACTION = 0.6f
