@@ -15,10 +15,10 @@ acceptance. couch is installed on the TV for testing only; HOME stays AT4K.
 - [ ] Phase 0 state (c) with app-specific baseline profile (not possible on this TV, see Blockers)
 - [x] Phase 0 read-only probes: wm size/density, HOME, HOME_SETTINGS, tv_input, IME, tvx
 - [x] Phase 0 deep-link launches (one recommendation per app), HDMI passthrough, `scripts/home.sh`
-- [ ] Sony remote key routing: moved to Phase 2 (log keys from couch itself; getevent unreliable here)
+- [x] Sony remote key routing: dropped 2026-12-12 (user uses only the basic buttons, no quick-action keys)
 - [x] Phase 1 Top Shelf + app grid + Continue Watching, launch policy, edit mode (built, critique round 1 fixed)
 - [ ] Phase 1 acceptance, then HOME + rollback
-- [ ] Phase 2 Inputs, Live TV, Sony keys, rename inputs from the launcher
+- [ ] Phase 2 Inputs, Live TV, rename inputs from the launcher
 - [ ] Phase 3 Recommendation rows
 - [ ] Phase 4 TMDB Trending in Spain
 - [ ] Phase 5 Hardening and polish
