@@ -12,23 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import dev.ponytojas.couch.R
 import dev.ponytojas.couch.gen.Tokens
 import dev.ponytojas.couch.tmdb.KeyState
@@ -107,7 +94,6 @@ fun SettingsPanel(state: HomeState) {
                         SettingsRow.SwitchLauncher -> stringResource(R.string.panel_switch_launcher)
                     }
                 SettingsItem(label, selected = i == state.settingsIndex)
-                if (row == SettingsRow.TmdbKey && state.keyEditing) KeyField(state)
             }
             Spacer(Modifier.height(s.dp(Tokens.Space.s4)))
             CText(
@@ -163,51 +149,3 @@ private fun tmdbStatus(state: KeyState?) =
         KeyState.INVALID -> R.string.panel_tmdb_invalid
         KeyState.OFFLINE -> R.string.panel_tmdb_offline
     }
-
-/** The key is typed here: masked, never logged, stored through [HomeState.submitKey]. */
-@Composable
-private fun KeyField(state: HomeState) {
-    val s = LocalScale.current
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) {
-        focus.requestFocus()
-        keyboard?.show()
-    }
-    Column(Modifier.padding(top = s.dp(Tokens.Space.s2))) {
-        BasicTextField(
-            value = state.keyDraft,
-            onValueChange = { state.keyDraft = it },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions =
-                KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
-                    imeAction = ImeAction.Done,
-                    autoCorrectEnabled = false,
-                ),
-            keyboardActions = KeyboardActions(onDone = { state.submitKey() }),
-            textStyle =
-                TextStyle(
-                    color = Tokens.Palette.text,
-                    fontFamily = Inter,
-                    fontSize = s.sp(Tokens.Type.md),
-                ),
-            cursorBrush = SolidColor(Tokens.Palette.accent),
-            modifier =
-                Modifier.fillMaxWidth()
-                    .focusRequester(focus)
-                    .background(
-                        Tokens.Palette.surfaceRaised,
-                        RoundedCornerShape(s.dp(Tokens.Radius.md)),
-                    )
-                    .padding(horizontal = s.dp(Tokens.Space.s6), vertical = s.dp(Tokens.Space.s4)),
-        )
-        Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
-        CText(
-            stringResource(R.string.panel_tmdb_field_hint),
-            Tokens.Type.sm,
-            Tokens.Palette.textMuted,
-        )
-    }
-}

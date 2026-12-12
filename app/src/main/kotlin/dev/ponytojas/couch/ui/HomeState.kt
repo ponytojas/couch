@@ -164,12 +164,6 @@ class HomeState(
     var panelIndex by mutableStateOf(0)
         private set
 
-    /** The TMDB key is being typed in the settings panel. */
-    var keyEditing by mutableStateOf(false)
-        private set
-
-    var keyDraft by mutableStateOf("")
-
     /** null while a key is being checked. */
     var tmdbState by mutableStateOf<KeyState?>(KeyState.NONE)
         private set
@@ -334,7 +328,8 @@ class HomeState(
             return HeroSpec(
                 item.title,
                 meta = item.episodeLine,
-                progress = item.progress,
+                line = item.percentLine,
+                progress = item.started,
                 art = own,
                 banner = banner,
             )
@@ -345,7 +340,8 @@ class HomeState(
             return HeroSpec(
                 item.title,
                 meta = item.episodeLine,
-                progress = item.progress,
+                line = item.percentLine,
+                progress = item.started,
                 art = own,
                 banner = banner,
             )
@@ -355,7 +351,7 @@ class HomeState(
             title = e.title,
             meta = e.metaLine,
             line = item.progressLine,
-            progress = item.progress,
+            progress = item.started,
             art = backdrop ?: own,
             logo = e.logo?.let { ImageSrc.Uri(Tmdb.logoUrl(it)) },
             banner = banner,
@@ -504,7 +500,6 @@ class HomeState(
     fun goHome() {
         screen = Screen.HOME
         panelOpen = false
-        keyEditing = false
         if (editing) cancelEdit()
         focus = FocusState()
         syncShelf(immediate = true)
@@ -518,7 +513,6 @@ class HomeState(
     fun onKey(e: KeyEvent): Boolean {
         val down = e.action == KeyEvent.ACTION_DOWN
         val first = down && e.repeatCount == 0
-        if (keyEditing) return editKey(e, down)
         return when (e.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> dir(Dir.UP, down)
             KeyEvent.KEYCODE_DPAD_DOWN -> dir(Dir.DOWN, down)
@@ -545,34 +539,6 @@ class HomeState(
             }
             else -> false
         }
-    }
-
-    /** While the key is typed everything goes to the text field, except BACK and OK. */
-    private fun editKey(e: KeyEvent, down: Boolean): Boolean =
-        when (e.keyCode) {
-            KeyEvent.KEYCODE_BACK -> {
-                if (down && e.repeatCount == 0) stopKeyEntry()
-                true
-            }
-            KeyEvent.KEYCODE_DPAD_CENTER,
-            KeyEvent.KEYCODE_ENTER,
-            KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                if (!down) submitKey()
-                true
-            }
-            else -> false
-        }
-
-    private fun stopKeyEntry() {
-        keyDraft = ""
-        keyEditing = false
-    }
-
-    /** Stores the typed key; an empty entry removes the stored one. */
-    fun submitKey() {
-        val k = keyDraft
-        stopKeyEntry()
-        Secrets.setTmdbKey(k)
     }
 
     private fun dir(d: Dir, down: Boolean): Boolean {
@@ -683,10 +649,7 @@ class HomeState(
                 prefs.hidden = hidden
                 settingsIndex = settingsIndex.coerceIn(0, settingsRows.size - 1)
             }
-            SettingsRow.TmdbKey -> {
-                keyDraft = ""
-                keyEditing = true
-            }
+            SettingsRow.TmdbKey -> KeyDialog.show(context) { Secrets.setTmdbKey(it) }
             SettingsRow.SwitchLauncher -> launcher.switchLauncher()
             null -> Unit
         }

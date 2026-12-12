@@ -23,12 +23,17 @@ data class WatchNextItem(
     val isSeries: Boolean
         get() = mediaType in TYPE_TV_SERIES..TYPE_TV_EPISODE || code != null
 
+    /** [progress] once it is worth showing (a bar under 1 % only looks like a glitch). */
+    val started: Float?
+        get() = progress?.takeIf { it >= MIN_SHOWN }
+
+    /** "56 %" once started. */
+    val percentLine: String?
+        get() = started?.let { "${(it * 100).roundToInt()} %" }
+
     /** "T5 E2 · 56 %": the episode and how far in, whatever is known. */
     val progressLine: String?
-        get() =
-            listOfNotNull(code, progress?.let { "${(it * 100).roundToInt()} %" })
-                .joinToString(" · ")
-                .ifEmpty { null }
+        get() = listOfNotNull(code, percentLine).joinToString(" · ").ifEmpty { null }
 
     /** 0..1, or null when there is no known progress. */
     val progress: Float?
@@ -38,6 +43,7 @@ data class WatchNextItem(
             } else null
 }
 
+private const val MIN_SHOWN = 0.01f
 private const val TYPE_TV_SERIES = 1
 private const val TYPE_TV_EPISODE = 3
 
