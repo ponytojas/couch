@@ -324,6 +324,25 @@ pair), so no budget was missed and the fixed last-watched fallback was not neede
 - bench2 (release 979 KB): PSS 47.2 MB, 0 of 58 janky, 5/8/9/11 ms; herotest 725 frames, 0 janky, 5/6/7/9, PSS 34.9 MB.
 - Shots: `shots/2026-12-12-r11/` (not committed).
 
+## Round 13 (2026-12-12): Phase 5 hardening, OK start screen, per-app rotation memory
+
+- A: OK on a dock/grid tile launches the app with `NEW_TASK | CLEAR_TASK` after `killBackgroundProcesses` (Prime Video crashes
+  on CLEAR_TASK with a live process); ↑-row cards still open their item. B: `RotationMemory` keeps the rotation item per dock
+  app (by key, clamped if the list changed); `goHome` clears it; the timer restarts on return. Unit tests for both.
+- Crash resilience (TV): `am crash` with couch on top relaunches HomeActivity (new pid), never FallbackHome; 3 early crashes
+  give safe mode ("Modo seguro"), a crash after >60 s uptime resets the counter. Shots `shots/2026-12-12-r13/`.
+- Failure modes: TMDB calls catch any exception (tests: 401/429/500/503, malformed/truncated JSON, timeout, odd exception);
+  cache writes guarded; bodies read bounded; package add/remove/replace receiver refreshes dock and grid; READ_TV_LISTINGS
+  revoked on the TV -> restart, "OK para permitir" card and recommendations, no crash (re-granted).
+- StrictMode (temporary release build, all penalties logged): no network on main; no violations during focus moves or hero
+  switches. Fixed: TmdbCache `mkdirs` in onCreate (250 ms) and `Secrets.tmdbKey()` on main. Left: ~15-20 ms of prefs/file reads
+  in Application.onCreate (needed for safe mode).
+- Soak 1 h, HBO Max resting, rotation 30 s (temporary build), wander every 5 min: PSS MB 40.5, 40.2, 40.9, 41.6, 42.6, 41.6,
+  41.7, 42.0, 41.9, 41.8, 41.8, 42.0, 42.1 (+1.6 MB, steady after 20 min); final TOTAL 41.1 MB; 3802 frames, 19 janky (0.50 %),
+  p50/p90/p95/p99 5/6/8/13 ms.
+- 20 returns to HOME from our own test app (floor-views, uninstalled after): `am start -W` TotalTime median 64 ms
+  (56-78, one 147 ms); gfxinfo over the 20 returns 89 frames, 33 janky (about 1.6 per return, the resume/transition frames).
+
 ## Probes (read-only)
 
 - `wm size` 1920x1080 (physical); `wm density` physical 320, override 290 (effective 290 dpi, so 1 dp = 1.8125 px,
