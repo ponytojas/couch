@@ -4,7 +4,7 @@
 
 Phase 0 done 2026-12-11 (Sony key routing moved to Phase 2, see Probes). Phase 1 (Top Shelf + app grid, tvos-glass)
 built 2026-12-12; design critique round 1 (14 items) fixed in round 2, awaiting the next critique pass and user
-acceptance. couch is installed on the TV for testing only; HOME stays AT4K.
+acceptance. Since 2026-12-12 couch is the TV's HOME (user decision); AT4K was uninstalled.
 
 ## Progress
 

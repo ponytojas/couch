@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
-# Show or switch the TV's HOME app over adb. AT4K is the fallback launcher.
+# Show or set the TV's HOME app over adb. couch is HOME since 2026-12-12 (AT4K uninstalled).
 #   scripts/home.sh show    print the activity HOME resolves to
-#   scripts/home.sh at4k    make AT4K the HOME app
-#   scripts/home.sh couch   make couch the HOME app (only after Phase 1 acceptance)
+#   scripts/home.sh couch   make couch the HOME app
 # TV_HOST overrides the TV address (default 192.168.4.30:5555).
 set -euo pipefail
 
 TV="${TV_HOST:-192.168.4.30:5555}"
-AT4K="com.overdevs.at4k/.MainActivity"
 COUCH="dev.ponytojas.couch/.HomeActivity"
 
 tv() { adb -s "$TV" shell "$@" </dev/null; }
@@ -39,10 +37,9 @@ adb connect "$TV" >/dev/null
 
 case "${1:-show}" in
   show) current ;;
-  at4k) set_home "$AT4K" ;;
   couch) set_home "$COUCH" ;;
   *)
-    echo "usage: $0 show|at4k|couch" >&2
+    echo "usage: $0 show|couch" >&2
     exit 2
     ;;
 esac

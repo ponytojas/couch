@@ -35,10 +35,12 @@ tvos-glass (package in progress; tokens via generator, never hard-coded colours/
 
 ## TV rules
 
-- Never automatically set couch (or any test app) as HOME. The current launcher AT4K
-  (`com.overdevs.at4k/.MainActivity`) is the fallback and must stay home until the user decides.
-- Re-setting AT4K with `cmd package set-home-activity` is allowed; verify with
-  `cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME`.
+- couch is the TV's HOME (user decision 2026-12-12; AT4K uninstalled). There is no other launcher: the stock
+  Google TV launcher (`com.google.android.tvlauncher`) is disabled and the only fallback is the system's
+  FallbackHome. A broken couch release breaks the TV's home screen: install only builds that pass `check test`, via
+  `scripts/install.sh`. Recovery if couch is unusable: reinstall a good APK; enabling the stock launcher is the
+  user's call.
+- Verify HOME with `scripts/home.sh show`.
 - Never enable/disable/uninstall packages other than our own test apps. No TV settings changes.
 - Only HOME (keyevent 3) and D-pad keys during measurements; no deep links of other apps, no playback.
 
