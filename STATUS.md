@@ -385,6 +385,56 @@ pair), so no budget was missed and the fixed last-watched fallback was not neede
 - Bench after install: PSS 39.2 MB, HOME unchanged (couch).
 - Phase 5 done except the overdraw overlay reading.
 
+## Round 16 (2026-12-12): idle mode, detail sheet, console card
+
+- **Idle mode** (style principle 11, recorded in the style repo with `motion.duration.ambient` 36 s and a rule-break note): after
+  1 / 2 / 5 min (default 2, "Ajustes de couch" > "Reposo de pantalla", OK cycles, 0 = off, `Prefs.idleMinutes`) without a key at
+  rest (home screen, focus in the first row or the ↑ row/pill, no panel, sheet, dialog or edit mode, couch on top) the chrome
+  (dock, grid, ↑ row, pill, title block, dots) fades out as ONE layer (alpha, `expressive` 420 ms; wake `normal`) and the hero art
+  drifts: scale 1.00 to 1.08 plus a small pan, 36 s per leg, reversing, `graphicsLayer` only (no recomposition per frame).
+  Rotation keeps running (crossfades visible). Low-res kept art (YouTube) and banner-only heroes stay still. Any key wakes and is
+  CONSUMED, press, repeats and release (`IdleGate`, tested); volume/power/TV-input keys pass through; HOME (an intent) wakes
+  without going to the first app; exact focus is untouched because nothing acts. No wake locks; the system's Ambient Mode
+  (dream) started at 5 min and couch simply yielded (resumed=false, idle cleared, back to couch afterwards).
+  Idle only counts while the screen is eligible, the clock restarts when it becomes eligible again. Not idle when scrolled below
+  the first row (the art is then the blurred copy).
+- **Detail sheet**: long OK (repeat 1, `OkPress`: LONG never also SHORT, release without a seen press does nothing) on a Continue
+  Watching or recommendation card opens a near-opaque glass sheet: card picture, logo (else title), meta line (year · genres ·
+  runtime or "N temporadas" · rating), progress line, synopsis (es-ES, English fallback when empty), top 5 cast, buttons "Abrir en
+  <app>" (= short OK) and "Cerrar" (D-pad left/right, OK, BACK closes, focus stays on the card). Data: `/3/{movie|tv}/{id}?language=es-ES&append_to_response=credits`
+  via `TmdbService.titleDetails` (12 h cache, stale offline, IO thread, 2 MB body cap). Loading = static skeleton lines; no
+  key / offline = the card's own title, picture and an honest line. Hint decision: NO on-screen hint (no unobtrusive spot in
+  the row; documented in README "Using it").
+- **Console card**: probe findings below. First card of the ↑ row (HDMI plug, name, "Encendida"; custom name wins; hidden inputs
+  never), short OK switches to the input (existing InputLaunch path) and removes it; also goes when the device leaves ON, after
+  10 min. Transitions only (first list = baseline, an empty list is a failed read). Focus is kept on its card when a card is
+  inserted/removed; nothing steals focus or moves the dock.
+- **Probe (read-only) which signal means "on"**: `getInputState` of the CEC child inputs (HDMI400004 PS4, HDMI200008 XBOX) is 0
+  (CONNECTED) even with the PS4 in standby, so it is useless. The PORT input behind it follows the device: HW5 (port 4, PS4,
+  `dumpsys hdmi_control` power_status 1 = standby) reads 1 (CONNECTED_STANDBY); HW3 (port 2, XBOX, power_status 0 = on) reads 0.
+  HW4 (port 3, the soundbar, CEC standby) reads 0 and HW2 (port 1, no CEC device) reads 1, so the port state is not a pure CEC
+  mirror. couch uses the parent port's state for a CEC child (`SystemInput.power`). The authoritative CEC power_status is only in
+  `dumpsys hdmi_control` (DUMP, shell only; the TV polls each device every 60 s) or HdmiControlManager (signature), not
+  available to the app. NOT verified: that `onInputStateChanged` fires for the port when a console powers on/off (consoles
+  cannot be powered from here); soundbar port may give a false card if it flips standby to on (hide it in settings).
+- Tests: `IdleModeTest` (setting cycle, timer, reset on input, waking key consumed incl. repeat/release, back, disabled, not
+  eligible), `OkPressTest`, `DetailsTest` (fixtures, ES/EN fallback, cache, offline, errors), `ConsoleWatchTest` (baseline,
+  transitions, hidden, custom name, expiry, dismiss, empty list, power merge), `OkRoute` sheet, Prefs idle. All of `spotlessApply
+  check test assembleRelease` pass; APK 992 KB.
+- TV: idle verified (chrome gone at 2 min, drift, wake key consumed: first RIGHT woke and did not move focus, second moved it);
+  sheet verified with `input keyevent --longpress 23` on the first card (opened the sheet, did NOT open HBO Max, D-pad moved the
+  button, BACK closed with focus on the card); console card shown through a temporary uncommitted debug hook (XBOX · Encendida).
+  Shots `shots/2026-12-12-r16/` (not committed): 02/03 idle, 04 after the system dream, 06/13 sheet, 07 after BACK,
+  09/10/11 idle wake sequence, 12 console card.
+- Numbers: idle drift 3 min: 8372 frames, 6 janky (0.07 %), p50-p99 5 ms, PSS 46-48 MB (no growth over the 3 min). The planned 10 min
+  idle could not be reached: after 5 min without input the system's Ambient Mode (dream) takes the screen and couch yields (not
+  changeable, TV settings untouchable), so 10 min of drift was not measured. Rest bench after install: wander 567 frames, 5 janky
+  (0.88 %), p50/p90/p95/p99 6/10/11/16 ms, PSS 51.8 MB right after force-stop and keys.
+- Not verified on the TV: console power-on/off transitions (fakes only), OK on "Abrir en ..." in the sheet, the rename/1-min setting
+  by D-pad, tuner/other launches.
+- Not reproduced: two idle waits after a HOME key press did not go idle in the first two attempts (a user remote press is the likely cause;
+  with debug logging the clock restarts at HOME and goes idle 2 min later as designed).
+
 ## Probes (read-only)
 
 - `wm size` 1920x1080 (physical); `wm density` physical 320, override 290 (effective 290 dpi, so 1 dp = 1.8125 px,
