@@ -5,12 +5,15 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.IntOffset
@@ -32,8 +36,10 @@ import dev.ponytojas.couch.img.ImageSrc
 import dev.ponytojas.couch.img.rememberImage
 import kotlin.math.roundToInt
 
-private const val SCRIM_START = 0.35f
-private const val SCRIM_END = 0.9f
+private const val SCRIM_START = 0.3f
+private const val SCRIM_FULL = 0.75f
+private val LEFT_CENTER = TransformOrigin(0f, 0.5f)
+private const val EDIT_KEY = "couch:edit"
 private const val LOOKAHEAD = 3
 private const val KEEP_LEFT = 2
 
@@ -42,15 +48,20 @@ private const val KEEP_LEFT = 2
  */
 @Composable
 fun Shelf(state: HomeState) {
+    // One crossfade for both: the edit header is just another target, so no nested layers.
     Crossfade(
-        targetState = state.shelfPkg,
+        targetState = if (state.editing) EDIT_KEY else state.shelfPkg,
         animationSpec = tween(Tokens.Motion.expressive, easing = Tokens.Motion.expressiveEasing),
         label = "shelf",
     ) { pkg ->
-        val tile =
-            if (pkg == state.shelfPkg) state.shelfTile
-            else state.tiles.firstOrNull { it is Tile.App && it.app.pkg == pkg }
-        ShelfContent(state, tile)
+        if (pkg == EDIT_KEY) {
+            EditHeader()
+        } else {
+            val tile =
+                if (pkg == state.shelfPkg) state.shelfTile
+                else state.tiles.firstOrNull { it is Tile.App && it.app.pkg == pkg }
+            ShelfContent(state, tile)
+        }
     }
 }
 
@@ -64,78 +75,75 @@ private fun ShelfContent(state: HomeState, tile: Tile?) {
             tile is Tile.App -> tile.app.label
             else -> "Settings"
         }
-    val cardTop = s.px(Tokens.Layout.shelfHeight - Tokens.Space.s12 - Tokens.Layout.tileCard.h)
+    val cardTop = s.px(Tokens.Layout.shelfHeight - Tokens.Space.s20 - Tokens.Layout.tileCard.h)
     val left = s.px(Tokens.Layout.safeX)
     Box(Modifier.fillMaxSize()) {
-        Column(
-            Modifier.offset {
-                IntOffset(
-                    left.roundToInt(),
-                    s.px(Tokens.Layout.safeY + Tokens.Space.s8).roundToInt(),
-                )
+        ShelfHeader(name) {
+            when {
+                state.safeMode ->
+                    CText(
+                        "Running without providers or network",
+                        Tokens.Type.sm,
+                        Tokens.Palette.textMuted,
+                    )
+                cards.isNotEmpty() ->
+                    CText("Continue watching", Tokens.Type.sm, Tokens.Palette.textMuted)
+                else ->
+                    CText(
+                        if (tile is Tile.App) "Nothing to continue here yet."
+                        else "Hidden apps and launcher options.",
+                        Tokens.Type.md,
+                        Tokens.Palette.textMuted,
+                    )
             }
-        ) {
-            CText(
-                name,
-                Tokens.Type.xl,
-                Tokens.Palette.text,
-                weight = Tokens.Type.weight_bold,
-                display = true,
-            )
-            val sub =
-                when {
-                    state.safeMode -> "Running without providers or network"
-                    cards.isNotEmpty() -> "Continue watching"
-                    else -> null
-                }
-            if (sub != null) CText(sub, Tokens.Type.sm, Tokens.Palette.textMuted)
         }
-        if (cards.isEmpty()) {
-            Fallback(tile, left, cardTop)
-        } else {
-            Cards(state, cards, left, cardTop)
+        if (cards.isNotEmpty()) Cards(state, cards, left, cardTop)
+    }
+}
+
+/** Title on the left keyline; [sub] is the line under it. */
+@Composable
+private fun ShelfHeader(title: String, sub: @Composable () -> Unit) {
+    val s = LocalScale.current
+    Column(
+        Modifier.offset {
+            IntOffset(
+                s.px(Tokens.Layout.safeX).roundToInt(),
+                s.px(Tokens.Layout.safeY + Tokens.Space.s8).roundToInt(),
+            )
+        }
+    ) {
+        CText(
+            title,
+            Tokens.Type.xl,
+            Tokens.Palette.text,
+            weight = Tokens.Type.weight_bold,
+            display = true,
+        )
+        sub()
+    }
+}
+
+/** Edit mode owns the shelf area: it names the mode and lists the keys, instead of app content. */
+@Composable
+private fun EditHeader() {
+    val s = LocalScale.current
+    ShelfHeader("Arrange apps") {
+        Row(horizontalArrangement = Arrangement.spacedBy(s.dp(Tokens.Space.s8))) {
+            Hint("Arrows", "move")
+            Hint("OK", "save")
+            Hint("Menu", "hide")
+            Hint("Back", "cancel")
         }
     }
 }
 
 @Composable
-private fun Fallback(tile: Tile?, left: Float, top: Float) {
+private fun Hint(key: String, action: String) {
     val s = LocalScale.current
-    val w = Tokens.Layout.tileCard.w
-    val h = Tokens.Layout.tileCard.h
-    val shape = RoundedCornerShape(s.dp(Tokens.Radius.lg))
-    Box(
-        Modifier.offset { IntOffset(left.roundToInt(), top.roundToInt()) }
-            .size(s.dp(w), s.dp(h))
-            .background(Tokens.Palette.surface, shape)
-            .graphicsLayer {
-                this.shape = shape
-                clip = true
-            }
-    ) {
-        if (tile is Tile.App) {
-            val bmp = rememberImage(ImageSrc.App(tile.app.component), s.pxInt(w), s.pxInt(h))
-            if (bmp != null)
-                Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        }
-    }
-    Box(
-        Modifier.offset {
-                IntOffset(
-                    (left + s.px(w + Tokens.Layout.tileGap)).roundToInt(),
-                    top.roundToInt(),
-                )
-            }
-            .size(s.dp(w * 2f), s.dp(h)),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        CText(
-            if (tile is Tile.App) "Nothing to continue here yet."
-            else "Hidden apps and launcher options.",
-            Tokens.Type.md,
-            Tokens.Palette.textMuted,
-            maxLines = 2,
-        )
+    Row(horizontalArrangement = Arrangement.spacedBy(s.dp(Tokens.Space.s2))) {
+        CText(key, Tokens.Type.sm, Tokens.Palette.text, weight = Tokens.Type.weight_medium)
+        CText(action, Tokens.Type.sm, Tokens.Palette.textMuted)
     }
 }
 
@@ -166,6 +174,7 @@ private fun Cards(state: HomeState, cards: List<ShelfCard>, left: Float, top: Fl
                         x = left + i * stride,
                         y = top,
                         focused = state.focus.zone == Zone.SHELF && idx == i,
+                        first = i == 0,
                     )
                 }
             }
@@ -174,7 +183,7 @@ private fun Cards(state: HomeState, cards: List<ShelfCard>, left: Float, top: Fl
 }
 
 @Composable
-private fun ShelfCardView(card: ShelfCard, x: Float, y: Float, focused: Boolean) {
+private fun ShelfCardView(card: ShelfCard, x: Float, y: Float, focused: Boolean, first: Boolean) {
     val s = LocalScale.current
     val w = Tokens.Layout.tileCard.w
     val h = Tokens.Layout.tileCard.h
@@ -183,7 +192,7 @@ private fun ShelfCardView(card: ShelfCard, x: Float, y: Float, focused: Boolean)
     Box(
         Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }
             .size(s.dp(w), s.dp(h))
-            .lift(p, s, shape)
+            .lift(p, s, shape, origin = if (first) LEFT_CENTER else TransformOrigin.Center)
             .background(Tokens.Palette.surface)
     ) {
         when (card) {
@@ -204,34 +213,49 @@ private fun BoxScope.ContentCard(card: ShelfCard.Content, w: Float, h: Float) {
             s.pxInt(h * Tokens.Motion.focusScale),
         )
     if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    // Bottom scrim (token) so the title and episode line read over any art.
     Box(
         Modifier.fillMaxSize()
             .background(
                 Brush.verticalGradient(
                     SCRIM_START to Color.Transparent,
-                    1f to Tokens.Palette.bg.copy(alpha = SCRIM_END),
+                    SCRIM_FULL to Tokens.Palette.scrim,
+                    1f to Tokens.Palette.scrim,
                 )
             )
     )
+    val progress = item.progress
+    val inset = s.dp(Tokens.Space.s4)
     Column(
         Modifier.align(Alignment.BottomStart)
             .padding(
-                start = s.dp(Tokens.Space.s4),
-                end = s.dp(Tokens.Space.s4),
-                bottom = s.dp(Tokens.Space.s4 + Tokens.Layout.progressHeight),
+                start = inset,
+                end = inset,
+                bottom =
+                    s.dp(
+                        Tokens.Space.s4 +
+                            if (progress != null) Tokens.Layout.progressHeight + Tokens.Space.s3
+                            else 0f
+                    ),
             )
     ) {
         CText(item.title, Tokens.Type.md, Tokens.Palette.text, weight = Tokens.Type.weight_bold)
-        item.episodeLine?.let { CText(it, Tokens.Type.sm, Tokens.Palette.textMuted) }
+        item.episodeLine?.let { CText(it, Tokens.Type.sm, Tokens.Palette.text) }
     }
-    item.progress?.let { progress ->
+    if (progress != null) {
+        val bar = RoundedCornerShape(s.dp(Tokens.Radius.full))
         Box(
             Modifier.align(Alignment.BottomStart)
+                .padding(start = inset, end = inset, bottom = inset)
                 .fillMaxWidth()
-                .size(s.dp(w), s.dp(Tokens.Layout.progressHeight))
-                .background(Tokens.Palette.borderStrong)
+                .height(s.dp(Tokens.Layout.progressHeight))
+                .background(Tokens.Palette.borderStrong, bar)
         ) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Tokens.Palette.accent))
+            Box(
+                Modifier.fillMaxHeight()
+                    .fillMaxWidth(progress)
+                    .background(Tokens.Palette.accent, bar)
+            )
         }
     }
 }
@@ -239,8 +263,18 @@ private fun BoxScope.ContentCard(card: ShelfCard.Content, w: Float, h: Float) {
 @Composable
 private fun ActionCard(card: ShelfCard.Action) {
     val s = LocalScale.current
-    Column(Modifier.fillMaxSize().padding(s.dp(Tokens.Space.s6))) {
-        CText(card.title, Tokens.Type.md, Tokens.Palette.text, weight = Tokens.Type.weight_bold)
-        CText(card.text, Tokens.Type.sm, Tokens.Palette.textMuted, maxLines = 5)
+    Column(
+        Modifier.fillMaxSize()
+            .background(Tokens.Palette.surfaceRaised)
+            .padding(s.dp(Tokens.Space.s6))
+    ) {
+        CText(
+            card.title,
+            Tokens.Type.md,
+            Tokens.Palette.text,
+            weight = Tokens.Type.weight_bold,
+            maxLines = 2,
+        )
+        CText(card.text, Tokens.Type.sm, Tokens.Palette.textMuted, maxLines = 4)
     }
 }

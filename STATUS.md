@@ -2,8 +2,9 @@
 
 ## Current phase
 
-Phase 0 done 2026-12-11 (Sony key routing moved to Phase 2, see Probes). Phase 1 not started: it needs the
-tvos-glass style package.
+Phase 0 done 2026-12-11 (Sony key routing moved to Phase 2, see Probes). Phase 1 (Top Shelf + app grid, tvos-glass)
+built 2026-12-12; design critique round 1 (14 items) fixed in round 2, awaiting the next critique pass and user
+acceptance. couch is installed on the TV for testing only; HOME stays AT4K.
 
 ## Progress
 
@@ -15,7 +16,8 @@ tvos-glass style package.
 - [x] Phase 0 read-only probes: wm size/density, HOME, HOME_SETTINGS, tv_input, IME, tvx
 - [x] Phase 0 deep-link launches (one recommendation per app), HDMI passthrough, `scripts/home.sh`
 - [ ] Sony remote key routing: moved to Phase 2 (log keys from couch itself; getevent unreliable here)
-- [ ] Phase 1 Dock + Continue Watching + HOME + rollback
+- [x] Phase 1 Top Shelf + app grid + Continue Watching, launch policy, edit mode (built, critique round 1 fixed)
+- [ ] Phase 1 acceptance, then HOME + rollback
 - [ ] Phase 2 Inputs, Live TV, Sony keys, rename inputs from the launcher
 - [ ] Phase 3 Recommendation rows
 - [ ] Phase 4 TMDB Trending in Spain
@@ -64,6 +66,40 @@ Notes: AT4K cold start: every second run reported TotalTime 0 (the system restar
 force-stop, so `am start -W` hit a running instance); the table uses the five non-zero runs (477, 409, 409, 422, 408).
 AT4K PSS and jank were taken on its own HOME screen with D-pad left/right only. State (c) was not measurable.
 `:app` release APK 713306 B. Compose APK already embeds the libraries' baseline profile (assets/dexopt/baseline.prof, 4256 B).
+
+### Phase 1 (2026-12-12), couch release build on the TV
+
+Same protocol both rounds: cold start = 10x (force-stop, `am start -W`, HOME, 2 s); PSS = 3x (force-stop, start, 4 s, keys
+right x4, down x3, up x4, left x4 at 0.3 s, 3 s) with `dumpsys meminfo`; jank = `gfxinfo reset`, 2 x (10 right + 10 left at
+0.15 s) + 3 down + 4 up, `gfxinfo` summary. Budgets: cold <= 600 ms median, PSS <= 60 MB, janky <= 3%, p95 <= 16 ms.
+
+| Build | Cold median | PSS median | Janky | p50/p90/p95/p99 ms | APK |
+|---|---|---|---|---|---|
+| Round 1 (commit f5d7f95) | 557 | 53.2 MB | 0.72% | 5/10/11/16 | 793 KB |
+| Round 2 (this fix) | 597.5 | 55.8 MB (59.2 / 55.8 / 55.4) | 2.84% (12 of 422) | 5/10/12/28 | 809 KB |
+| Round 2, quiet TV, earlier sample | 523 | 43.8 MB | 4.95% | 5/11/14/21 | 809 KB |
+| Round 1 build re-measured the same afternoon (noisy TV) | ~665 | 53.4 MB | 3.36% | 5/11/12/25 | n/a |
+
+The TV is noisy (AT4K busy in the background, video pipeline active): the same round 1 APK measured 665 ms cold and 3.36%
+janky later that day, so single runs vary by +-100 ms and +-3 points of jank. First cold start after `adb install` is
+always slow (1.0-1.2 s) and counts as one of the ten. Code PSS varies between 2.7 and 12 MB with the JIT/dexopt state.
+
+## Phase 1 decisions (2026-12-12)
+
+- Critique round 1 fixes: grid scrolls by whole rows (`core/GridScroll`, tested) and clamps to the safe area (rows
+  fade out over half a tile outside it); shelf and clock fade out while scrolled; glass backdrop = one 1/16-canvas
+  (120x67) blurred bitmap per app (`img/Backdrop`, box blur in Kotlin, scrim token baked in at 2 layers, LRU of 12 = ~0.4
+  MB), crossfaded with paint alpha (expressive tier) and drawn scaled; glass band behind the grid; restDim 0.6 (style
+  package); edit mode names itself ("Arrange apps" + key hints) in the shelf area, moved tile lifts +0.05, others dim to
+  restDim^2; content cards get a scrim and a progress bar; permission card is short and lifts; no fake fallback card;
+  left column / first card scale from the left edge; gear glyph for Settings; row gap 48 with the label overlaid;
+  ellipsis without the stray space.
+- Memory: the first backdrop build cost +8 MB PSS (full-screen alpha layers = +17 MB GL, then second decode of other apps'
+  banner APKs). Fixes: no `graphicsLayer` alpha layers on full-screen content (ModulateAlpha / paint alpha), one crossfade
+  for shelf and edit header, scrim baked into the 120x67 bitmap, backdrop computed from the tile's soft bitmap
+  (`Backdrop.offer`) instead of decoding the banner again, image worker threads at background priority.
+- The shelf still follows the focused app only in the first row (tvOS behaviour); content of apps in lower rows is
+  not shown (the user's Max is in row 2 today). Left as is.
 
 ## Probes (read-only)
 

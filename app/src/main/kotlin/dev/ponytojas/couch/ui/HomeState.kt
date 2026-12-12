@@ -164,14 +164,13 @@ class HomeState(
         }
         val app = (tile as? Tile.App)?.app ?: return emptyList()
         if (access != Access.GRANTED) {
-            val text =
-                if (access == Access.DENIED) {
-                    "TV listings access was denied. Allow it for couch in the system app settings."
-                } else {
-                    "Continue Watching needs access to the TV listings. Press OK to allow it."
-                }
+            val denied = access == Access.DENIED
             return listOf(
-                ShelfCard.Action(CardAction.REQUEST_PERMISSION, "Allow Continue Watching", text)
+                ShelfCard.Action(
+                    CardAction.REQUEST_PERMISSION,
+                    if (denied) "Listings access is off" else "Show what you're watching",
+                    if (denied) "Allow it in system settings" else "Press \u2191 then OK",
+                )
             )
         }
         val target = LaunchPolicy.targetPackage(app.pkg, installed)
@@ -246,7 +245,8 @@ class HomeState(
     }
 
     /**
-     * The shelf follows the focused app in the first row, after a pause so fast scrolls stay cheap.
+     * The shelf follows the focused app (rows 0 and 1 show it; deeper rows scroll it away), after a
+     * pause so fast scrolls stay cheap.
      */
     private fun syncShelf(immediate: Boolean = false) {
         val key = (focusedTile as? Tile.App)?.app?.pkg ?: SETTINGS_KEY
