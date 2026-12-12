@@ -1,0 +1,82 @@
+package dev.ponytojas.couch.data
+
+import android.content.SharedPreferences
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** Minimal in-memory SharedPreferences (ints only is all the rotation setting needs). */
+private class MemPrefs(val map: MutableMap<String, Any> = HashMap()) : SharedPreferences {
+    override fun getInt(key: String, defValue: Int) = map[key] as? Int ?: defValue
+
+    override fun edit(): SharedPreferences.Editor =
+        object : SharedPreferences.Editor {
+            val pending = HashMap<String, Any>()
+
+            override fun putInt(key: String, value: Int) = apply { pending[key] = value }
+
+            override fun apply() {
+                map.putAll(pending)
+            }
+
+            override fun commit(): Boolean {
+                apply()
+                return true
+            }
+
+            override fun putString(key: String, value: String?) = this
+
+            override fun putStringSet(key: String, values: MutableSet<String>?) = this
+
+            override fun putLong(key: String, value: Long) = this
+
+            override fun putFloat(key: String, value: Float) = this
+
+            override fun putBoolean(key: String, value: Boolean) = this
+
+            override fun remove(key: String) = this
+
+            override fun clear() = this
+        }
+
+    override fun getAll(): MutableMap<String, *> = map
+
+    override fun getString(key: String, defValue: String?) = defValue
+
+    override fun getStringSet(key: String, defValues: MutableSet<String>?) = defValues
+
+    override fun getLong(key: String, defValue: Long) = defValue
+
+    override fun getFloat(key: String, defValue: Float) = defValue
+
+    override fun getBoolean(key: String, defValue: Boolean) = defValue
+
+    override fun contains(key: String) = map.containsKey(key)
+
+    override fun registerOnSharedPreferenceChangeListener(
+        l: SharedPreferences.OnSharedPreferenceChangeListener
+    ) = Unit
+
+    override fun unregisterOnSharedPreferenceChangeListener(
+        l: SharedPreferences.OnSharedPreferenceChangeListener
+    ) = Unit
+}
+
+class PrefsTest {
+    @Test
+    fun rotationDefaultsTo45AndPersists() {
+        val store = MemPrefs()
+        assertEquals(45, Prefs(store).rotationSeconds)
+        Prefs(store).rotationSeconds = 60
+        assertEquals(60, Prefs(store).rotationSeconds)
+        Prefs(store).rotationSeconds = 0
+        assertEquals(0, Prefs(store).rotationSeconds)
+    }
+
+    @Test
+    fun invalidStoredValueFallsBackToDefault() {
+        val store = MemPrefs(hashMapOf("hero_rotation_seconds" to 7))
+        assertEquals(45, Prefs(store).rotationSeconds)
+        Prefs(store).rotationSeconds = 12
+        assertEquals(45, Prefs(store).rotationSeconds)
+    }
+}

@@ -1,12 +1,21 @@
 package dev.ponytojas.couch.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.core.content.edit
 import dev.ponytojas.couch.core.DockOrder
+import dev.ponytojas.couch.core.HeroRotation
 
 /** User order, hidden apps and the early-crash counter. Plain SharedPreferences, no secrets. */
-class Prefs(context: Context) {
-    private val sp = context.getSharedPreferences("couch", Context.MODE_PRIVATE)
+class Prefs(private val sp: SharedPreferences) {
+    constructor(
+        context: Context
+    ) : this(context.getSharedPreferences("couch", Context.MODE_PRIVATE))
+
+    /** Seconds between rest-hero rotations (30, 45, 60) or 0 = off; see [HeroRotation]. */
+    var rotationSeconds: Int
+        get() = HeroRotation.sanitize(sp.getInt(KEY_ROTATION, HeroRotation.DEFAULT_SECONDS))
+        set(v) = sp.edit { putInt(KEY_ROTATION, HeroRotation.sanitize(v)) }
 
     var order: List<String>
         get() = sp.getString(KEY_ORDER, "")!!.split('\n').filter { it.isNotEmpty() }
@@ -35,6 +44,7 @@ class Prefs(context: Context) {
         const val KEY_ORDER = "order"
         const val KEY_HIDDEN = "hidden"
         const val KEY_ASKED = "permission_asked"
+        const val KEY_ROTATION = "hero_rotation_seconds"
         const val KEY_CRASHES = "early_crashes"
     }
 }

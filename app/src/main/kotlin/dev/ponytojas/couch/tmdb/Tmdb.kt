@@ -134,7 +134,7 @@ object Tmdb {
             "&with_watch_monetization_types=flatrate&sort_by=popularity.desc" +
             "&with_watch_providers=${providerIds.joinToString("%7C")}"
 
-    const val PROVIDER_TOP_COUNT = 4
+    const val PROVIDER_TOP_COUNT = 8
 
     const val TRENDING_PATH = "/3/trending/all/week?language=$LANGUAGE"
 
