@@ -79,6 +79,8 @@ right x4, down x3, up x4, left x4 at 0.3 s, 3 s) with `dumpsys meminfo`; jank = 
 | Round 2 (this fix) | 597.5 | 55.8 MB (59.2 / 55.8 / 55.4) | 2.84% (12 of 422) | 5/10/12/28 | 809 KB |
 | Round 2, quiet TV, earlier sample | 523 | 43.8 MB | 4.95% | 5/11/14/21 | 809 KB |
 | Round 1 build re-measured the same afternoon (noisy TV) | ~665 | 53.4 MB | 3.36% | 5/11/12/25 | n/a |
+| Round 3 (critique round 2 fixed), run A (noisy TV: every cold run +100 ms) | 649.5 (first after install 1069) | 52.8 MB (54.8 / 52.8 / 52.8) | 0.24% (1 of 419) | 5/9/11/14 | 822 KB |
+| Round 3, run B (quiet TV, minutes later, same APK) | 516.5 | 40.0 MB (40.0 / 40.0 / 38.6) | 0.24% (1 of 419) | 6/9/12/14 | 822 KB |
 
 The TV is noisy (AT4K busy in the background, video pipeline active): the same round 1 APK measured 665 ms cold and 3.36%
 janky later that day, so single runs vary by +-100 ms and +-3 points of jank. First cold start after `adb install` is
@@ -100,6 +102,33 @@ always slow (1.0-1.2 s) and counts as one of the ten. Code PSS varies between 2.
   (`Backdrop.offer`) instead of decoding the banner again, image worker threads at background priority.
 - The shelf still follows the focused app only in the first row (tvOS behaviour); content of apps in lower rows is
   not shown (the user's Max is in row 2 today). Left as is.
+
+## Round 3 decisions (2026-12-12, critique round 2)
+
+- Style package (commit 82cf407 in the design-styles repo): `layout.rowGap` 48 -> 80 (focus label lives in the gap),
+  `layout.shelfHeight` 560 -> 512 (two grid rows + the second row's label stay inside the safe area). `tileApp` and
+  `tileCard` unchanged: `ui/Metrics` derives the widths (app tile 313.6 x 180 = 5 columns + gutters fill x80-1840; shelf
+  card 404 x 227.25 = 4 across the same width), so grid and shelf share the right edge (item 11).
+- Tiles: opaque `surfaceRaised` body at rest (Settings too), one step lighter (`borderStrong`) on focus; dark banners get a
+  faint white veil on focus; the banner art alone is dimmed (not the tile). Rest brightness is luminance-aware: mean banner
+  luminance is sampled from the soft bitmap already decoded (`Backdrop.offer`, 48x48 grid, no extra bitmap) and the
+  rest opacity is capped so the displayed luminance is <= 0.5 x restDim (floor restDim^3). Bright banners (Netflix, Play,
+  Living Decor, YouTube) went from ~116 to ~85 of 255 on screen. Edit mode: no extra scale on the moving tile; the others
+  sit at restDim alpha.
+- Shelf cards: art + progress bar only; the focused card shows title (sm, medium) + episode line (sm, textMuted) on one
+  line under it (space.3 under the scaled card). Progress slot is fixed at the bottom (small scrim only when a bar exists).
+- Permission card: copy centred, lighter body on focus, hint by state ("Pulsa ↑ y luego OK" in the grid, "OK para permitir"
+  on the card). Empty shelf message and the edit-mode header are centred in the free shelf area.
+- Backdrop tint: one scrim layer instead of two (art clearly visible; white text still AA over it). Band: one gradient rect
+  drawn behind the scrolling content (feather = space.12 on top, no bottom edge), so it covers y=0 when scrolled; the
+  earlier sized child was cut by the screen constraints (a bright strip at the bottom on deep rows).
+- Grid geometry: `GridGeometry.labelSlot` (overhang + space.3 + one text line); a row fits when tile + label are inside the
+  safe area (2 rows unscrolled, label of row 2 ends at 1004 < 1020). Tests updated. Grid focus label sits at overhang +
+  space.3 under the tile.
+- UI strings are Spanish in `values/strings.xml` (single locale); season/episode code is "T5 E2".
+- 14 (progress cards) again uses a temporary local build (`shelf follows row 0 and 1`), not committed:
+  `shots/2026-12-12-r3/14-shelf-content-max-temp-build.png`.
+- Performance: no new layers or bitmaps. Run A was slow across the board (TV busy), run B met all budgets.
 
 ## Probes (read-only)
 
