@@ -18,11 +18,24 @@ home() {
 adb connect "$TV" >/dev/null
 before=$(home)
 adb -s "$TV" install -r "$APK" </dev/null | tail -1
-# adb installs are not compiled with a profile (no Play cloud profile), so couch's own code would
-# run interpreted for the first minutes: every key press jank (25-40% of frames) came from that.
-# Compile our own package ahead of time (about 5 s).
-if [ "$(basename "$APK")" = app-release.apk ]; then
-  tv cmd package compile -f -m speed dev.ponytojas.couch | tail -1
+# adb installs get no cloud profile, so couch's own code would run interpreted for the first minutes
+# (vertical scroll was 25-40% janky; a fresh install now only has the thin bundled baseline profile).
+# Warm it up the way Play's profile would: start couch, walk the D-pad through the rows and the
+# shelf (D-pad keys only), give ART's profile saver time to write what ran, compile with that
+# profile ("speed-profile": cold start about 470 ms, scroll jank about 1%; full "speed" starts in
+# 670 ms) and go back to HOME. COMPILE_FILTER overrides the filter; "none" skips all of this.
+FILTER="${COMPILE_FILTER:-speed-profile}"
+if [ "$(basename "$APK")" = app-release.apk ] && [ "$FILTER" != none ]; then
+  tv input keyevent 21 # wakes a dreaming TV
+  tv am start -n dev.ponytojas.couch/.HomeActivity >/dev/null
+  sleep 5
+  for k in 22 22 22 20 20 20 19 19 19 19 21 21 21 21 22 22 20 19 21 21; do
+    tv input keyevent "$k"
+    sleep 0.5
+  done
+  sleep 25
+  tv cmd package compile -f -m "$FILTER" dev.ponytojas.couch | tail -1
+  tv input keyevent 3
 fi
 after=$(home)
 if [ "$after" != "$before" ]; then
