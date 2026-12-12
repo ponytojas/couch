@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,27 +18,33 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as colorLerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
+import dev.ponytojas.couch.R
 import dev.ponytojas.couch.core.Zone
 import dev.ponytojas.couch.gen.Tokens
 import dev.ponytojas.couch.img.ImageSrc
 import dev.ponytojas.couch.img.rememberImage
 import kotlin.math.roundToInt
 
-private const val SCRIM_START = 0.3f
-private const val SCRIM_FULL = 0.75f
+private const val SCRIM_START = 0.7f
 private val LEFT_CENTER = TransformOrigin(0f, 0.5f)
 private const val EDIT_KEY = "couch:edit"
 private const val LOOKAHEAD = 3
@@ -71,33 +78,60 @@ private fun ShelfContent(state: HomeState, tile: Tile?) {
     val cards = state.cardsFor(tile)
     val name =
         when {
-            state.safeMode -> "Safe mode"
+            state.safeMode -> stringResource(R.string.safe_mode_title)
             tile is Tile.App -> tile.app.label
-            else -> "Settings"
+            else -> stringResource(R.string.settings_label)
         }
-    val cardTop = s.px(Tokens.Layout.shelfHeight - Tokens.Space.s20 - Tokens.Layout.tileCard.h)
+    val cardTop =
+        s.px(Tokens.Layout.shelfHeight - Tokens.Space.s4 - Metrics.cardLabelSlot - Metrics.cardH)
     val left = s.px(Tokens.Layout.safeX)
     Box(Modifier.fillMaxSize()) {
         ShelfHeader(name) {
             when {
                 state.safeMode ->
                     CText(
-                        "Running without providers or network",
+                        stringResource(R.string.safe_mode_sub),
                         Tokens.Type.sm,
                         Tokens.Palette.textMuted,
                     )
                 cards.isNotEmpty() ->
-                    CText("Continue watching", Tokens.Type.sm, Tokens.Palette.textMuted)
-                else ->
                     CText(
-                        if (tile is Tile.App) "Nothing to continue here yet."
-                        else "Hidden apps and launcher options.",
-                        Tokens.Type.md,
+                        stringResource(R.string.shelf_continue),
+                        Tokens.Type.sm,
                         Tokens.Palette.textMuted,
                     )
             }
         }
-        if (cards.isNotEmpty()) Cards(state, cards, left, cardTop)
+        if (cards.isNotEmpty()) {
+            Cards(state, cards, left, cardTop)
+        } else {
+            // Truly nothing to show: say so in the middle of the free shelf area.
+            ShelfCentered(Tokens.Layout.safeY + Tokens.Space.s8 + Tokens.Type.xl) {
+                CText(
+                    stringResource(
+                        if (tile is Tile.App) R.string.shelf_empty_app
+                        else R.string.shelf_empty_settings
+                    ),
+                    Tokens.Type.md,
+                    Tokens.Palette.textMuted,
+                    align = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+/** Centres [content] in the shelf area between [top] and the feathered edge of the band. */
+@Composable
+private fun ShelfCentered(top: Float, content: @Composable () -> Unit) {
+    val s = LocalScale.current
+    Box(
+        Modifier.offset { IntOffset(0, s.px(top).roundToInt()) }
+            .fillMaxWidth()
+            .height(s.dp(Tokens.Layout.shelfHeight - Tokens.Space.s12 - top)),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }
 
@@ -124,16 +158,32 @@ private fun ShelfHeader(title: String, sub: @Composable () -> Unit) {
     }
 }
 
-/** Edit mode owns the shelf area: it names the mode and lists the keys, instead of app content. */
+/** Edit mode owns the shelf area: it names the mode and lists the keys, centred. */
 @Composable
 private fun EditHeader() {
     val s = LocalScale.current
-    ShelfHeader("Arrange apps") {
-        Row(horizontalArrangement = Arrangement.spacedBy(s.dp(Tokens.Space.s8))) {
-            Hint("Arrows", "move")
-            Hint("OK", "save")
-            Hint("Menu", "hide")
-            Hint("Back", "cancel")
+    ShelfCentered(0f) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CText(
+                stringResource(R.string.edit_title),
+                Tokens.Type.xl,
+                Tokens.Palette.text,
+                weight = Tokens.Type.weight_bold,
+                display = true,
+            )
+            Spacer(Modifier.height(s.dp(Tokens.Space.s4)))
+            Row(horizontalArrangement = Arrangement.spacedBy(s.dp(Tokens.Space.s8))) {
+                Hint(
+                    stringResource(R.string.edit_key_arrows),
+                    stringResource(R.string.edit_do_move),
+                )
+                Hint(stringResource(R.string.edit_key_ok), stringResource(R.string.edit_do_save))
+                Hint(stringResource(R.string.edit_key_menu), stringResource(R.string.edit_do_hide))
+                Hint(
+                    stringResource(R.string.edit_key_back),
+                    stringResource(R.string.edit_do_cancel),
+                )
+            }
         }
     }
 }
@@ -150,7 +200,7 @@ private fun Hint(key: String, action: String) {
 @Composable
 private fun Cards(state: HomeState, cards: List<ShelfCard>, left: Float, top: Float) {
     val s = LocalScale.current
-    val stride = s.px(Tokens.Layout.tileCard.w + Tokens.Layout.tileGap)
+    val stride = s.px(Metrics.cardW + Tokens.Layout.tileGap)
     val idx = state.focus.shelfIndex
     val scrollX = remember { Animatable(0f) }
     val target = maxOf(idx - KEEP_LEFT, 0) * stride
@@ -185,8 +235,8 @@ private fun Cards(state: HomeState, cards: List<ShelfCard>, left: Float, top: Fl
 @Composable
 private fun ShelfCardView(card: ShelfCard, x: Float, y: Float, focused: Boolean, first: Boolean) {
     val s = LocalScale.current
-    val w = Tokens.Layout.tileCard.w
-    val h = Tokens.Layout.tileCard.h
+    val w = Metrics.cardW
+    val h = Metrics.cardH
     val p = focusProgress(focused)
     val shape = RoundedCornerShape(s.dp(Tokens.Radius.lg))
     Box(
@@ -197,11 +247,46 @@ private fun ShelfCardView(card: ShelfCard, x: Float, y: Float, focused: Boolean,
     ) {
         when (card) {
             is ShelfCard.Content -> ContentCard(card, w, h)
-            is ShelfCard.Action -> ActionCard(card)
+            is ShelfCard.Action -> ActionCard(card, p, focused)
+        }
+    }
+    // Same rule as the app tiles: the name appears only under the focused card.
+    if (focused && card is ShelfCard.Content) {
+        val a = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            a.animateTo(1f, tween(Tokens.Motion.fast, easing = Tokens.Motion.standardEasing))
+        }
+        Row(
+            Modifier.offset {
+                    IntOffset(
+                        x.roundToInt(),
+                        (y + s.px(h + Metrics.cardOverhang + Tokens.Space.s3)).roundToInt(),
+                    )
+                }
+                .width(s.dp(w))
+                .graphicsLayer { alpha = a.value },
+            horizontalArrangement = Arrangement.spacedBy(s.dp(Tokens.Space.s3)),
+        ) {
+            CText(
+                card.item.title,
+                Tokens.Type.sm,
+                Tokens.Palette.text,
+                Modifier.weight(1f, fill = false),
+                weight = Tokens.Type.weight_medium,
+            )
+            card.item.episodeLine?.let {
+                CText(
+                    it,
+                    Tokens.Type.sm,
+                    Tokens.Palette.textMuted,
+                    Modifier.weight(1f, fill = false),
+                )
+            }
         }
     }
 }
 
+/** Art and the progress bar only; title and episode appear under the card when it has focus. */
 @Composable
 private fun BoxScope.ContentCard(card: ShelfCard.Content, w: Float, h: Float) {
     val s = LocalScale.current
@@ -213,36 +298,19 @@ private fun BoxScope.ContentCard(card: ShelfCard.Content, w: Float, h: Float) {
             s.pxInt(h * Tokens.Motion.focusScale),
         )
     if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-    // Bottom scrim (token) so the title and episode line read over any art.
-    Box(
-        Modifier.fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    SCRIM_START to Color.Transparent,
-                    SCRIM_FULL to Tokens.Palette.scrim,
-                    1f to Tokens.Palette.scrim,
-                )
-            )
-    )
     val progress = item.progress
-    val inset = s.dp(Tokens.Space.s4)
-    Column(
-        Modifier.align(Alignment.BottomStart)
-            .padding(
-                start = inset,
-                end = inset,
-                bottom =
-                    s.dp(
-                        Tokens.Space.s4 +
-                            if (progress != null) Tokens.Layout.progressHeight + Tokens.Space.s3
-                            else 0f
-                    ),
-            )
-    ) {
-        CText(item.title, Tokens.Type.md, Tokens.Palette.text, weight = Tokens.Type.weight_bold)
-        item.episodeLine?.let { CText(it, Tokens.Type.sm, Tokens.Palette.text) }
-    }
     if (progress != null) {
+        // Small scrim behind the bar so it reads on bright art.
+        Box(
+            Modifier.fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        SCRIM_START to Color.Transparent,
+                        1f to Tokens.Palette.scrim,
+                    )
+                )
+        )
+        val inset = s.dp(Tokens.Space.s4)
         val bar = RoundedCornerShape(s.dp(Tokens.Radius.full))
         Box(
             Modifier.align(Alignment.BottomStart)
@@ -261,20 +329,35 @@ private fun BoxScope.ContentCard(card: ShelfCard.Content, w: Float, h: Float) {
 }
 
 @Composable
-private fun ActionCard(card: ShelfCard.Action) {
+private fun ActionCard(card: ShelfCard.Action, p: State<Float>, focused: Boolean) {
     val s = LocalScale.current
+    // Lighter body on focus, copy centred; the hint follows where the focus is.
     Column(
         Modifier.fillMaxSize()
-            .background(Tokens.Palette.surfaceRaised)
-            .padding(s.dp(Tokens.Space.s6))
+            .drawBehind {
+                drawRect(
+                    colorLerp(Tokens.Palette.surfaceRaised, Tokens.Palette.borderStrong, p.value)
+                )
+            }
+            .padding(s.dp(Tokens.Space.s6)),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         CText(
-            card.title,
+            stringResource(card.title),
             Tokens.Type.md,
             Tokens.Palette.text,
             weight = Tokens.Type.weight_bold,
             maxLines = 2,
+            align = TextAlign.Center,
         )
-        CText(card.text, Tokens.Type.sm, Tokens.Palette.textMuted, maxLines = 4)
+        Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
+        CText(
+            stringResource(if (focused) card.focusedText else card.text),
+            Tokens.Type.sm,
+            if (focused) Tokens.Palette.text else Tokens.Palette.textMuted,
+            maxLines = 4,
+            align = TextAlign.Center,
+        )
     }
 }

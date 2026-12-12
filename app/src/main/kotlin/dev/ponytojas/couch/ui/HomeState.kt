@@ -3,12 +3,14 @@ package dev.ponytojas.couch.ui
 import android.content.Context
 import android.content.pm.PackageManager
 import android.view.KeyEvent
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.ponytojas.couch.R
 import dev.ponytojas.couch.core.Dir
 import dev.ponytojas.couch.core.DockOrder
 import dev.ponytojas.couch.core.FocusNav
@@ -49,7 +51,15 @@ enum class CardAction {
 sealed interface ShelfCard {
     data class Content(val item: WatchNextItem) : ShelfCard
 
-    data class Action(val action: CardAction, val title: String, val text: String) : ShelfCard
+    /**
+     * Copy is given as string resources; [focusedText] replaces [text] while the card has focus.
+     */
+    data class Action(
+        val action: CardAction,
+        @StringRes val title: Int,
+        @StringRes val text: Int,
+        @StringRes val focusedText: Int = text,
+    ) : ShelfCard
 }
 
 sealed interface Tile {
@@ -152,13 +162,13 @@ class HomeState(
             return listOf(
                 ShelfCard.Action(
                     CardAction.SWITCH_LAUNCHER,
-                    "Switch launcher",
-                    "couch crashed repeatedly. Choose another home app.",
+                    R.string.card_switch_title,
+                    R.string.card_switch_text,
                 ),
                 ShelfCard.Action(
                     CardAction.EXIT_SAFE_MODE,
-                    "Try normal mode",
-                    "Start couch again with content from your apps.",
+                    R.string.card_normal_title,
+                    R.string.card_normal_text,
                 ),
             )
         }
@@ -168,8 +178,9 @@ class HomeState(
             return listOf(
                 ShelfCard.Action(
                     CardAction.REQUEST_PERMISSION,
-                    if (denied) "Listings access is off" else "Show what you're watching",
-                    if (denied) "Allow it in system settings" else "Press \u2191 then OK",
+                    if (denied) R.string.card_denied_title else R.string.card_perm_title,
+                    if (denied) R.string.card_denied_text else R.string.card_perm_hint_grid,
+                    if (denied) R.string.card_denied_text else R.string.card_perm_hint_focus,
                 )
             )
         }

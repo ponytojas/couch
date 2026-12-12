@@ -22,14 +22,12 @@ fun focusProgress(focused: Boolean): State<Float> =
         label = "focus",
     )
 
-private val ZERO: () -> Float = { 0f }
 private val ONE: () -> Float = { 1f }
 
 /**
  * Focus as a physical lift: scale to focusScale, shadow.focus, full brightness; unfocused objects
- * sit flat at [rest] brightness. [origin] keeps the left tile column inside the keyline, [boost]
- * adds lift (edit mode) and [fade] multiplies opacity (grid edges). Only transforms and alpha are
- * touched, never layout.
+ * sit flat at [rest] brightness. [origin] keeps the left tile column inside the keyline and [fade]
+ * multiplies opacity (grid edges). Only transforms and alpha are touched, never layout.
  */
 fun Modifier.lift(
     progress: State<Float>,
@@ -37,11 +35,10 @@ fun Modifier.lift(
     shape: Shape,
     rest: Float = Tokens.Layout.restDim,
     origin: TransformOrigin = TransformOrigin.Center,
-    boost: () -> Float = ZERO,
     fade: () -> Float = ONE,
 ) = graphicsLayer {
     val p = progress.value
-    val s = lerp(1f, Tokens.Motion.focusScale + boost(), p)
+    val s = lerp(1f, Tokens.Motion.focusScale, p)
     scaleX = s
     scaleY = s
     transformOrigin = origin

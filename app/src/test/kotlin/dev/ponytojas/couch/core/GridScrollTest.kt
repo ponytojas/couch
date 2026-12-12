@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GridScrollTest {
-    private val g = GridGeometry(560f, 180f, 48f, 60f, 1020f, 9f)
+    private val g = GridGeometry(512f, 180f, 80f, 60f, 1020f, 9f, 52f)
 
     @Test
     fun firstRowsDoNotScroll() {
@@ -19,6 +19,7 @@ class GridScrollTest {
     fun scrollPutsPreviousRowAtTopOfSafeArea() {
         val s = GridScroll.scroll(3, 8, g)
         assertEquals(69f, GridScroll.rowTop(2, s, g), 0.01f)
+        assertEquals(329f, GridScroll.rowTop(3, s, g), 0.01f)
     }
 
     @Test
@@ -31,10 +32,10 @@ class GridScrollTest {
                 for (r in vis) {
                     val top = GridScroll.rowTop(r, s, g)
                     assertTrue("row $r top $top", top >= g.safeTop)
-                    assertTrue("row $r bottom", top + g.tileH <= g.safeBottom)
+                    assertTrue("row $r bottom", top + g.rowExtent <= g.safeBottom)
                 }
                 // the focus label slot of the focused row stays inside too
-                assertTrue(GridScroll.rowTop(row, s, g) + g.pitch <= g.safeBottom + 0.5f)
+                assertTrue(GridScroll.rowTop(row, s, g) + g.rowExtent <= g.safeBottom + 0.5f)
             }
         }
     }
@@ -42,7 +43,7 @@ class GridScrollTest {
     @Test
     fun scrollStopsWhenLastRowIsFullyVisible() {
         val s = GridScroll.scroll(5, 6, g)
-        assertEquals(g.safeBottom, GridScroll.rowTop(5, s, g) + g.pitch, 0.01f)
+        assertEquals(g.safeBottom, GridScroll.rowTop(5, s, g) + g.rowExtent, 0.01f)
         assertEquals(s, GridScroll.scroll(5, 6, g), 0.01f)
         assertTrue(GridScroll.scroll(4, 6, g) <= s)
     }

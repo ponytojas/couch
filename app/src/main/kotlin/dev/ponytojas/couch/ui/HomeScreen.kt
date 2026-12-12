@@ -5,8 +5,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +23,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
@@ -34,11 +35,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.lerp as colorLerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.util.lerp
+import dev.ponytojas.couch.R
 import dev.ponytojas.couch.core.GridGeometry
 import dev.ponytojas.couch.core.GridScroll
 import dev.ponytojas.couch.core.Zone
@@ -51,7 +55,8 @@ import kotlin.math.roundToInt
 
 private const val MINUTE_MS = 60_000L
 private const val CANVAS_RATIO = 9f / 16f
-private const val EDIT_LIFT = 0.05f
+private const val REST_LUMA_CAP = 0.5f
+private const val FOCUS_VEIL = 0.12f
 private const val GEAR_SIZE = 0.4f
 private const val GEAR_RING = 0.62f
 private const val GEAR_HUB = 0.22f
@@ -62,11 +67,12 @@ private val LEFT_CENTER = TransformOrigin(0f, 0.5f)
 private fun geometry() =
     GridGeometry(
         gridTop = Tokens.Layout.shelfHeight,
-        tileH = Tokens.Layout.tileApp.h,
+        tileH = Metrics.appH,
         rowGap = Tokens.Layout.rowGap,
         safeTop = Tokens.Layout.safeY,
         safeBottom = Tokens.Layout.maxWidth * CANVAS_RATIO - Tokens.Layout.safeY,
-        overhang = Tokens.Layout.tileApp.h * (Tokens.Motion.focusScale - 1f) / 2f,
+        overhang = Metrics.appOverhang,
+        labelSlot = Metrics.appLabelSlot,
     )
 
 @Composable
@@ -106,14 +112,31 @@ fun HomeScreen(state: HomeState) {
                     label = "top",
                 )
 
-            Box(Modifier.fillMaxSize().graphicsLayer { translationY = -scroll.value }) {
-                // Glass band behind the grid, bleeding to the screen edges.
-                Box(
-                    Modifier.offset { IntOffset(0, s.px(g.gridTop - Tokens.Space.s8).roundToInt()) }
-                        .fillMaxWidth()
-                        .height(s.dp(rowCount * g.pitch + Tokens.Layout.maxWidth))
-                        .background(Tokens.Palette.glass)
-                )
+            // The band is drawn behind the scrolling content (not as a sized child, which the
+            // screen constraints would cut off), so it keeps covering the screen while scrolled.
+            val feather = Tokens.Space.s12
+            val bandH = rowCount * g.pitch + Tokens.Layout.maxWidth
+            Box(
+                Modifier.fillMaxSize()
+                    .graphicsLayer { translationY = -scroll.value }
+                    .drawBehind {
+                        // Glass band bleeding to the screen edges: feathered top, no bottom edge,
+                        // one gradient rect and no layer.
+                        val top = s.px(g.gridTop - feather)
+                        val clear = Tokens.Palette.glass.copy(alpha = 0f)
+                        drawRect(
+                            Brush.verticalGradient(
+                                0f to clear,
+                                feather / bandH to Tokens.Palette.glass,
+                                1f to Tokens.Palette.glass,
+                                startY = top,
+                                endY = top + s.px(bandH),
+                            ),
+                            topLeft = Offset(0f, top),
+                            size = Size(size.width, s.px(bandH)),
+                        )
+                    }
+            ) {
                 Box(
                     Modifier.fillMaxWidth().height(s.dp(Tokens.Layout.shelfHeight)).graphicsLayer {
                         alpha = topAlpha
@@ -199,7 +222,7 @@ private fun Grid(
                     x =
                         s.px(
                             Tokens.Layout.safeX +
-                                (i % cols) * (Tokens.Layout.tileApp.w + Tokens.Layout.tileGap)
+                                (i % cols) * (Metrics.appW + Tokens.Layout.tileGap)
                         ),
                     y = s.px(rowTop),
                     focused = state.focus.zone == Zone.GRID && state.focus.index == i,
@@ -223,17 +246,25 @@ private fun GridTile(
     fade: () -> Float,
 ) {
     val s = LocalScale.current
-    val w = Tokens.Layout.tileApp.w
-    val h = Tokens.Layout.tileApp.h
+    val w = Metrics.appW
+    val h = Metrics.appH
     val p = focusProgress(focused)
-    val boost =
-        animateFloatAsState(
-            if (editing && focused) EDIT_LIFT else 0f,
-            tween(Tokens.Motion.fast, easing = Tokens.Motion.standardEasing),
-            label = "boost",
-        )
     val shape = RoundedCornerShape(s.dp(Tokens.Radius.md))
-    val rest = if (editing) Tokens.Layout.restDim * Tokens.Layout.restDim else Tokens.Layout.restDim
+    val src = (tile as? Tile.App)?.app?.component?.let { ImageSrc.App(it) }
+    val bmp = src?.let {
+        rememberImage(
+            it,
+            s.pxInt(w * Tokens.Motion.focusScale),
+            s.pxInt(h * Tokens.Motion.focusScale),
+        )
+    }
+    // Luminance-aware rest brightness: bright banners are dimmed more, so none outshines the
+    // focused tile. The tile body itself stays opaque; only the banner art is dimmed.
+    val luma = src?.let { Backdrop.luminance(it) }
+    val dim = restBrightness(luma)
+    // Dark banners also get lighter when focused (a neutral veil), so their lift reads as
+    // luminance and not only as a shadow on a dark band.
+    val veil = focusVeil(luma)
     Box(
         Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }
             .size(s.dp(w), s.dp(h))
@@ -241,33 +272,34 @@ private fun GridTile(
                 p,
                 s,
                 shape,
-                rest,
+                // Edit mode: every tile but the moving one sits further back.
+                rest = if (editing) Tokens.Layout.restDim else 1f,
                 origin = if (firstColumn) LEFT_CENTER else TransformOrigin.Center,
-                boost = { boost.value },
                 fade = fade,
             )
-            .background(Tokens.Palette.surface)
     ) {
-        when (tile) {
-            is Tile.App -> {
-                val bmp =
-                    rememberImage(
-                        ImageSrc.App(tile.app.component),
-                        s.pxInt(w * Tokens.Motion.focusScale),
-                        s.pxInt(h * Tokens.Motion.focusScale),
-                    )
-                if (bmp != null) {
-                    Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        // Body: opaque raised surface at rest, one neutral step brighter on focus (so a dark
+        // tile's lift also reads as luminance), then the banner on top.
+        Canvas(Modifier.fillMaxSize()) {
+            drawRect(colorLerp(Tokens.Palette.surfaceRaised, Tokens.Palette.borderStrong, p.value))
+            bmp?.let {
+                drawImage(
+                    it,
+                    dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                    alpha = lerp(dim, 1f, p.value),
+                )
+                if (veil > 0f && p.value > 0f) {
+                    drawRect(Tokens.Palette.text, alpha = veil * p.value)
                 }
             }
-            Tile.Settings -> Gear()
         }
+        if (tile == Tile.Settings) Gear()
     }
     if (focused) {
         val label =
             when (tile) {
                 is Tile.App -> tile.app.label
-                Tile.Settings -> "Settings"
+                Tile.Settings -> stringResource(R.string.settings_label)
             }
         val a = remember { Animatable(0f) }
         LaunchedEffect(Unit) {
@@ -275,7 +307,10 @@ private fun GridTile(
         }
         Box(
             Modifier.offset {
-                    IntOffset(x.roundToInt(), (y + s.px(h + Tokens.Space.s3)).roundToInt())
+                    IntOffset(
+                        x.roundToInt(),
+                        (y + s.px(h + Metrics.appOverhang + Tokens.Space.s3)).roundToInt(),
+                    )
                 }
                 .width(s.dp(w))
                 .graphicsLayer { alpha = a.value * fade() },
@@ -286,13 +321,34 @@ private fun GridTile(
     }
 }
 
+/** Strength 0..[FOCUS_VEIL] of the focus veil: full for black banners, none at the rest cap. */
+private fun focusVeil(luma: Float?): Float {
+    val cap = REST_LUMA_CAP * Tokens.Layout.restDim
+    if (luma == null || luma >= cap) return 0f
+    return (cap - luma) / cap * FOCUS_VEIL
+}
+
+/**
+ * Rest opacity of a banner with mean luminance [luma] over the tile body: at most restDim, and low
+ * enough that the displayed luminance does not exceed [REST_LUMA_CAP] x restDim (bright banners are
+ * dimmed more, so none outshines the focused tile).
+ */
+private fun restBrightness(luma: Float?): Float {
+    val rest = Tokens.Layout.restDim
+    if (luma == null) return rest
+    val body = Backdrop.lumaOf(Tokens.Palette.surfaceRaised)
+    val target = rest * REST_LUMA_CAP
+    if (luma <= target) return rest
+    return ((target - body) / (luma - body)).coerceIn(rest * rest * rest, rest)
+}
+
 /** The Settings tile: one gear glyph, its name only appears in the focus label. */
 @Composable
 private fun Gear() {
     val s = LocalScale.current
     val color = Tokens.Palette.textMuted
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(s.dp(Tokens.Layout.tileApp.h * GEAR_SIZE))) {
+        Canvas(Modifier.size(s.dp(Metrics.appH * GEAR_SIZE))) {
             val r = size.minDimension / 2f
             val c = center
             drawCircle(color, radius = r * GEAR_RING, style = Stroke(width = r * GEAR_HUB))

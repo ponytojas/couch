@@ -19,12 +19,14 @@ object Backdrop {
     private const val DIVISOR = 16
     private const val ENTRIES = 12
     private const val BLUR_RADIUS = 3
+    private const val SAMPLES = 48
 
     private val width = (Tokens.Layout.maxWidth / DIVISOR).toInt()
     private val height = width * 9 / 16
 
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val cache = LruCache<String, Bitmap>(ENTRIES)
+    private val lumas = java.util.concurrent.ConcurrentHashMap<String, Float>()
 
     fun peek(src: ImageSrc): Bitmap? = cache.get(src.key)
 
@@ -47,7 +49,37 @@ object Backdrop {
      * loader's worker thread.
      */
     fun offer(src: ImageSrc, soft: Bitmap) {
+        lumas[src.key] = meanLuminance(soft)
         if (cache.get(src.key) == null) cache.put(src.key, blurred(soft))
+    }
+
+    /** Perceived brightness 0..1 of an sRGB colour, in the same (gamma) space as [luminance]. */
+    fun lumaOf(c: androidx.compose.ui.graphics.Color): Float =
+        0.2126f * c.red + 0.7152f * c.green + 0.0722f * c.blue
+
+    /** Mean luminance 0..1 of a banner measured when it was decoded, or null before that. */
+    fun luminance(src: ImageSrc): Float? = lumas[src.key]
+
+    /** Samples the bitmap on a coarse grid; transparent areas count as the tile body colour. */
+    private fun meanLuminance(bmp: Bitmap): Float {
+        val body = lumaOf(Tokens.Palette.surfaceRaised)
+        val stepX = maxOf(1, bmp.width / SAMPLES)
+        val stepY = maxOf(1, bmp.height / SAMPLES)
+        var sum = 0f
+        var n = 0
+        for (y in 0 until bmp.height step stepY) {
+            for (x in 0 until bmp.width step stepX) {
+                val c = bmp.getPixel(x, y)
+                val a = (c ushr 24) / 255f
+                val l =
+                    (0.2126f * (c shr 16 and 0xFF) +
+                        0.7152f * (c shr 8 and 0xFF) +
+                        0.0722f * (c and 0xFF)) / 255f
+                sum += a * l + (1f - a) * body
+                n++
+            }
+        }
+        return if (n == 0) body else sum / n
     }
 
     private fun blurred(soft: Bitmap): Bitmap {
@@ -63,9 +95,9 @@ object Backdrop {
         val px = IntArray(width * height)
         out.getPixels(px, 0, width, 0, 0, width, height)
         BoxBlur.apply(px, width, height, BLUR_RADIUS)
-        // Darken with the scrim token (two layers) once, instead of a full-screen fill per frame.
-        val a = Tokens.Palette.scrim.alpha
-        BoxBlur.tint(px, Tokens.Palette.scrim.toArgb(), 1f - (1f - a) * (1f - a))
+        // Darken with the scrim token (one layer: the art stays clearly visible, text over it still
+        // reads AA) once, instead of a full-screen fill per frame.
+        BoxBlur.tint(px, Tokens.Palette.scrim.toArgb(), Tokens.Palette.scrim.alpha)
         out.setPixels(px, 0, width, 0, 0, width, height)
         return out
     }
