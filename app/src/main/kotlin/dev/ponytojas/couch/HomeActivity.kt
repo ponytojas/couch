@@ -55,6 +55,10 @@ class HomeActivity : ComponentActivity() {
                 },
             )
         state.refreshAccess()
+        // The app list loads in HomeState's constructor, so refreshApps() in onResume may find
+        // nothing
+        // new and never bind the shelf: bind it to the first app here.
+        state.goHome()
         // BACK never finishes the launcher; HomeState handles it as a key first.
         onBackPressedDispatcher.addCallback(
             this,
