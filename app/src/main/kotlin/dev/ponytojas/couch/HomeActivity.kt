@@ -97,6 +97,12 @@ class HomeActivity : ComponentActivity() {
         state.refreshApps()
         state.refreshAccess()
         state.reloadIfStale()
+        state.onResumedChanged(true)
+    }
+
+    override fun onPause() {
+        state.onResumedChanged(false)
+        super.onPause()
     }
 
     override fun onNewIntent(intent: android.content.Intent) {

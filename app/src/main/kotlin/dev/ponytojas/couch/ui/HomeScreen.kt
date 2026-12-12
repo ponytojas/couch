@@ -55,6 +55,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val PREFETCH_DELAY_MS = 1_500L
+private const val ROTATION_POLL_MS = 500L
 private const val CANVAS_RATIO = 9f / 16f
 
 /** Icons darker than this (mean luminance 0..1) get the light rim on focus. */
@@ -121,6 +122,16 @@ fun HomeScreen(state: HomeState) {
         LaunchedEffect(state.rowKey, state.tmdbState) {
             delay(PREFETCH_DELAY_MS)
             state.prefetchRow()
+        }
+        // Rest-hero rotation: the timer runs only while focus rests on a rotating dock app and
+        // couch is on top; the polling loop does not exist otherwise.
+        LaunchedEffect(state.rotationScope, state.resumed, state.rotationSeconds) {
+            state.syncRotation()
+            if (state.rotationScope == null || !state.resumed) return@LaunchedEffect
+            while (true) {
+                delay(ROTATION_POLL_MS)
+                state.rotationTick()
+            }
         }
         val neighbours = state.neighbourArt
         LaunchedEffect(neighbours) {

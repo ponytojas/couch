@@ -2,6 +2,7 @@ package dev.ponytojas.couch.ui
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
@@ -17,7 +18,11 @@ import dev.ponytojas.couch.core.Dir
 import dev.ponytojas.couch.core.DockOrder
 import dev.ponytojas.couch.core.FocusNav
 import dev.ponytojas.couch.core.FocusState
+import dev.ponytojas.couch.core.HeroRotation
 import dev.ponytojas.couch.core.LaunchPolicy
+import dev.ponytojas.couch.core.OkAction
+import dev.ponytojas.couch.core.OkRoute
+import dev.ponytojas.couch.core.RotationTimer
 import dev.ponytojas.couch.core.WatchNextItem
 import dev.ponytojas.couch.core.Zone
 import dev.ponytojas.couch.data.AppEntry
@@ -26,6 +31,7 @@ import dev.ponytojas.couch.data.Prefs
 import dev.ponytojas.couch.data.Secrets
 import dev.ponytojas.couch.data.WatchNextSource
 import dev.ponytojas.couch.gen.Tokens
+import dev.ponytojas.couch.img.ImageLoader
 import dev.ponytojas.couch.img.ImageSrc
 import dev.ponytojas.couch.launch.Launcher
 import dev.ponytojas.couch.tmdb.Enrichment
@@ -87,8 +93,21 @@ sealed interface SettingsRow {
 
     data object TmdbKey : SettingsRow
 
+    /** Seconds between rest-hero rotations; OK cycles 30 / 45 / 60 / off. */
+    data object Rotation : SettingsRow
+
     data object SwitchLauncher : SettingsRow
 }
+
+/** One item of a dock app's rest-hero rotation. */
+private sealed interface RotItem {
+    data class Content(val item: WatchNextItem) : RotItem
+
+    data class Rec(val rec: Recommendation) : RotItem
+}
+
+/** Where the rotation is: the dock app it belongs to and the item shown. */
+private data class RotPos(val scope: String?, val index: Int)
 
 /** The two entries of the panel under the pill. */
 enum class PanelItem {
@@ -188,6 +207,17 @@ class HomeState(
     var shelfPkg by mutableStateOf<String?>(null)
         private set
 
+    /** Seconds between rest-hero rotations, 0 = off (persisted). */
+    var rotationSeconds by mutableStateOf(prefs.rotationSeconds)
+        private set
+
+    /** False while another app is on top or the screensaver runs: the rotation pauses. */
+    var resumed by mutableStateOf(false)
+        private set
+
+    private var rotPos by mutableStateOf(RotPos(null, 0))
+    private val timer = RotationTimer()
+
     private var leftFirstApp by mutableStateOf(false)
     private var editBackup: List<String>? = null
     private var okLong = false
@@ -214,7 +244,10 @@ class HomeState(
     }
 
     val settingsRows: List<SettingsRow> by derivedStateOf {
-        hiddenApps.map { SettingsRow.Unhide(it) } + SettingsRow.TmdbKey + SettingsRow.SwitchLauncher
+        hiddenApps.map { SettingsRow.Unhide(it) } +
+            SettingsRow.TmdbKey +
+            SettingsRow.Rotation +
+            SettingsRow.SwitchLauncher
     }
 
     val focusedTile: Tile?
@@ -325,8 +358,122 @@ class HomeState(
         when (card) {
             is ShelfCard.Recommended -> heroOf(card.rec)
             is ShelfCard.Content -> heroOf(card.item)
-            else -> restItem()?.let { heroOf(it) } ?: dockHero()
+            else -> restHero()
         }
+    }
+
+    private fun isLowRes(item: WatchNextItem) =
+        ArtPolicy.lowRes(LaunchPolicy.targetPackage(item.pkg, installed)) ||
+            ArtPolicy.lowRes(item.pkg)
+
+    /**
+     * The hero at rest in the dock: the rotation's current item, else the app's own item. A
+     * low-resolution app (YouTube) shows only its name over the picture already on screen.
+     */
+    private fun restHero(): HeroSpec {
+        val i = rotationIndex
+        if (i > 0)
+            rotationCandidates.getOrNull(i)?.let {
+                return heroOf(it)
+            }
+        val item = restItem()?.takeUnless { isLowRes(it) }
+        return item?.let { heroOf(it) } ?: dockHero()
+    }
+
+    private fun heroOf(r: RotItem): HeroSpec =
+        when (r) {
+            is RotItem.Content -> heroOf(r.item)
+            is RotItem.Rec -> heroOf(r.rec)
+        }
+
+    // ---- rest-hero rotation -----------------------------------------------------------------
+
+    /** The dock app's items in rotation order (see [HeroRotation.candidates]). */
+    private val rotationCandidates: List<RotItem> by derivedStateOf {
+        val app = dockApp ?: return@derivedStateOf emptyList()
+        if (safeMode || ArtPolicy.lowRes(app.pkg)) return@derivedStateOf emptyList()
+        val inst = installed
+        val first = restItem()?.takeUnless { isLowRes(it) }?.let { listOf(RotItem.Content(it)) }
+        val own =
+            continueWatching
+                .filter { LaunchPolicy.targetPackage(it.pkg, inst) == app.pkg && !isLowRes(it) }
+                .map { RotItem.Content(it) }
+        val tops =
+            if (!enrichActive) emptyList()
+            else
+                (providerTops[app.pkg]
+                        .orEmpty()
+                        .filter { it.backdrop != null }
+                        .ifEmpty {
+                            trending.filter {
+                                it.backdrop != null &&
+                                    ProviderMap.plays(it.providers, app.pkg, providerTable)
+                            }
+                        })
+                    .map { RotItem.Rec(Recommendation(it, app)) }
+        HeroRotation.candidates(first.orEmpty(), own, tops) {
+            "t:" +
+                when (it) {
+                    is RotItem.Content -> Tmdb.normalize(it.item.title)
+                    is RotItem.Rec -> Tmdb.normalize(it.rec.e.title)
+                }
+        }
+    }
+
+    /** The dock app whose hero is rotating, or null (off, nothing to rotate, not at rest). */
+    val rotationScope: String? by derivedStateOf {
+        if (screen != Screen.HOME || editing || panelOpen || safeMode) return@derivedStateOf null
+        if (focus.zone != Zone.GRID || nav.row(focus.index) != 0) return@derivedStateOf null
+        val app = dockApp ?: return@derivedStateOf null
+        if ((focusedTile as? Tile.App)?.app?.pkg != app.pkg) return@derivedStateOf null
+        if (!HeroRotation.rotates(rotationCandidates.size, rotationSeconds))
+            return@derivedStateOf null
+        app.pkg
+    }
+
+    private val rotationIndex: Int
+        get() = rotPos.takeIf { it.scope == rotationScope }?.index ?: 0
+
+    /** Page dots for the rotating set: (count, current), or null when nothing rotates. */
+    val rotationDots: Pair<Int, Int>?
+        get() = if (rotationScope == null) null else rotationCandidates.size to rotationIndex
+
+    /** Keeps the timer in step with where focus and the app are; call when its inputs change. */
+    fun syncRotation() {
+        val now = SystemClock.elapsedRealtime()
+        timer.setIntervalSeconds(rotationSeconds, now)
+        timer.setActive(rotationScope != null && resumed, now)
+    }
+
+    fun onResumedChanged(on: Boolean) {
+        resumed = on
+        syncRotation()
+    }
+
+    private fun nextRotItem(): RotItem? {
+        val list = rotationCandidates
+        if (list.size < 2) return null
+        return list[(rotationIndex + 1) % list.size]
+    }
+
+    /** One timer step (call about twice a second while rotating). */
+    suspend fun rotationTick() {
+        val now = SystemClock.elapsedRealtime()
+        if (timer.prefetchDue(now)) {
+            // Only the next item is prepared: its lookup and its picture on disk, not in memory.
+            val next = nextRotItem() ?: return
+            if (next is RotItem.Content) ensureEnriched(next.item)
+            heroOf(next).art?.let { ImageLoader.prefetchHero(it) }
+        }
+        if (timer.due(now)) advanceRotation()
+    }
+
+    private fun advanceRotation() {
+        val scope = rotationScope ?: return
+        val next = nextRotItem() ?: return
+        if (next is RotItem.Content) stopWaiting(next.item)
+        val n = rotationCandidates.size
+        rotPos = RotPos(scope, (rotationIndex + 1) % n)
     }
 
     /**
@@ -606,6 +753,7 @@ class HomeState(
         panelOpen = false
         if (editing) cancelEdit()
         focus = FocusState()
+        rotPos = RotPos(null, 0)
         syncShelf(immediate = true)
     }
 
@@ -617,6 +765,7 @@ class HomeState(
     fun onKey(e: KeyEvent): Boolean {
         val down = e.action == KeyEvent.ACTION_DOWN
         val first = down && e.repeatCount == 0
+        if (down) timer.reset(SystemClock.elapsedRealtime())
         return when (e.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> dir(Dir.UP, down)
             KeyEvent.KEYCODE_DPAD_DOWN -> dir(Dir.DOWN, down)
@@ -654,6 +803,7 @@ class HomeState(
             else -> {
                 val before = focus
                 focus = nav.move(focus, d, tiles.size, shelfCards.size)
+                if (focus != before) rotPos = RotPos(null, 0)
                 if (focus.index != before.index) syncShelf()
             }
         }
@@ -715,16 +865,18 @@ class HomeState(
     }
 
     private fun activate() {
-        when {
-            panelOpen -> activatePanel()
-            screen == Screen.SETTINGS -> activateSettings()
-            editing -> confirmEdit()
-            focus.zone == Zone.PILL -> {
+        // Where focus is decides what OK does, never what the hero shows: a dock or grid tile is
+        // launched like any launcher does; only a card in the content row opens an item.
+        when (OkRoute.route(panelOpen, screen == Screen.SETTINGS, editing, focus.zone)) {
+            OkAction.PANEL_ITEM -> activatePanel()
+            OkAction.SETTINGS_ROW -> activateSettings()
+            OkAction.CONFIRM_EDIT -> confirmEdit()
+            OkAction.OPEN_PANEL -> {
                 panelOpen = true
                 panelIndex = 0
             }
-            focus.zone == Zone.SHELF -> activateCard()
-            else ->
+            OkAction.OPEN_CARD -> activateCard()
+            OkAction.LAUNCH_APP ->
                 when (val t = focusedTile) {
                     is Tile.App -> launcher.openApp(t.app)
                     null -> Unit
@@ -754,6 +906,11 @@ class HomeState(
                 settingsIndex = settingsIndex.coerceIn(0, settingsRows.size - 1)
             }
             SettingsRow.TmdbKey -> KeyDialog.show(context) { Secrets.setTmdbKey(it) }
+            SettingsRow.Rotation -> {
+                rotationSeconds = HeroRotation.next(rotationSeconds)
+                prefs.rotationSeconds = rotationSeconds
+                syncRotation()
+            }
             SettingsRow.SwitchLauncher -> launcher.switchLauncher()
             null -> Unit
         }

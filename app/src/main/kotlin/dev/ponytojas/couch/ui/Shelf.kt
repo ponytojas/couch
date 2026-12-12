@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -106,8 +107,44 @@ fun Shelf(state: HomeState, spec: HeroSpec, reveal: () -> Float) {
             }
         }
         if (!state.editing) Row(state, reveal)
+        if (!state.editing) RotationDots(state)
     }
 }
+
+/**
+ * Page dots of the rotating hero, bottom-centre just above the dock (where tvOS puts its carousel
+ * mark, refs 01 and 08): the metadata block stays clean and the dots sit in the quiet strip of the
+ * picture the dock's bottom fade already darkens.
+ */
+@Composable
+private fun RotationDots(state: HomeState) {
+    val (count, index) = state.rotationDots ?: return
+    val s = LocalScale.current
+    val d = Tokens.Space.s2
+    val gap = Tokens.Space.s2
+    Box(
+        Modifier.fillMaxWidth().offset {
+            IntOffset(0, s.px(Tokens.Layout.dockTop - Tokens.Space.s8).roundToInt())
+        },
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        val on = Tokens.Palette.text
+        val off = Tokens.Palette.text.copy(alpha = DOT_OFF_ALPHA)
+        androidx.compose.foundation.Canvas(
+            Modifier.size(s.dp(count * d + (count - 1) * gap), s.dp(d))
+        ) {
+            for (i in 0 until count) {
+                drawCircle(
+                    if (i == index) on else off,
+                    radius = s.px(d) / 2f,
+                    center = Offset(s.px(i * (d + gap) + d / 2f), size.height / 2f),
+                )
+            }
+        }
+    }
+}
+
+private const val DOT_OFF_ALPHA = 0.4f
 
 /**
  * The hero's heading: the title logo (aspect kept, left-aligned in its box) or, without one, the

@@ -41,4 +41,7 @@
     <string name="panel_tmdb_offline">Sin conexión con TMDB</string>
     <string name="panel_tmdb_enter">Introducir o cambiar la clave</string>
     <string name="panel_tmdb_field_hint">Escribe la clave y pulsa OK. Vacío la borra.</string>
+    <string name="panel_rotation">Fondo del inicio</string>
+    <string name="panel_rotation_every">Cambiar cada %1$d s (OK para cambiar)</string>
+    <string name="panel_rotation_off">Desactivado (OK para cambiar)</string>
 </resources>

@@ -75,6 +75,15 @@ fun SettingsPanel(state: HomeState) {
                         )
                         Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
                     }
+                    SettingsRow.Rotation -> {
+                        Spacer(Modifier.height(s.dp(Tokens.Space.s6)))
+                        CText(
+                            stringResource(R.string.panel_rotation),
+                            Tokens.Type.sm,
+                            Tokens.Palette.textMuted,
+                        )
+                        Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
+                    }
                     SettingsRow.SwitchLauncher -> {
                         Spacer(Modifier.height(s.dp(Tokens.Space.s6)))
                         CText(
@@ -91,6 +100,11 @@ fun SettingsPanel(state: HomeState) {
                         is SettingsRow.Unhide ->
                             stringResource(R.string.panel_show_app, row.app.label)
                         SettingsRow.TmdbKey -> stringResource(R.string.panel_tmdb_enter)
+                        SettingsRow.Rotation ->
+                            if (state.rotationSeconds == 0)
+                                stringResource(R.string.panel_rotation_off)
+                            else
+                                stringResource(R.string.panel_rotation_every, state.rotationSeconds)
                         SettingsRow.SwitchLauncher -> stringResource(R.string.panel_switch_launcher)
                     }
                 SettingsItem(label, selected = i == state.settingsIndex)
