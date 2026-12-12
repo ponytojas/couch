@@ -18,10 +18,6 @@ class TmdbCache(
     private val ttlMs: Long = TTL_MS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    init {
-        dir.mkdirs()
-    }
-
     fun read(key: String): Stored? {
         val f = file(key)
         if (!f.exists()) return null
@@ -40,10 +36,15 @@ class TmdbCache(
     fun fresh(key: String): Stored? = read(key)?.takeIf { isFresh(it) }
 
     fun write(key: String, value: Any?) {
-        val f = file(key)
-        val tmp = File(f.path + ".tmp")
-        tmp.writeText(jsonWrite(mapOf("t" to clock(), "v" to value)))
-        if (!tmp.renameTo(f)) tmp.delete()
+        try {
+            dir.mkdirs() // here, not in the constructor: building the cache stays off the disk
+            val f = file(key)
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(jsonWrite(mapOf("t" to clock(), "v" to value)))
+            if (!tmp.renameTo(f)) tmp.delete()
+        } catch (_: java.io.IOException) {
+            // A cache that cannot be written is just a cache miss next time.
+        }
     }
 
     fun clear() {

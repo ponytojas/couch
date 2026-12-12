@@ -678,7 +678,7 @@ class HomeState(
     /** Reads the key, checks it with TMDB (at most once per 12 h) and loads the trending row. */
     suspend fun reloadTmdb() {
         if (safeMode) return
-        if (Secrets.tmdbKey() == null) {
+        if (withContext(Dispatchers.IO) { Secrets.tmdbKey() } == null) {
             tmdbState = KeyState.NONE
             trending = emptyList()
             providerTops = emptyMap()
