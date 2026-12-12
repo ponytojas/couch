@@ -1,6 +1,7 @@
 package dev.ponytojas.couch.data
 
 import android.content.SharedPreferences
+import dev.ponytojas.couch.core.InputOverride
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -23,7 +24,9 @@ private class MemPrefs(val map: MutableMap<String, Any> = HashMap()) : SharedPre
                 return true
             }
 
-            override fun putString(key: String, value: String?) = this
+            override fun putString(key: String, value: String?) = apply {
+                pending[key] = value ?: ""
+            }
 
             override fun putStringSet(key: String, values: MutableSet<String>?) = this
 
@@ -40,7 +43,7 @@ private class MemPrefs(val map: MutableMap<String, Any> = HashMap()) : SharedPre
 
     override fun getAll(): MutableMap<String, *> = map
 
-    override fun getString(key: String, defValue: String?) = defValue
+    override fun getString(key: String, defValue: String?) = map[key] as? String ?: defValue
 
     override fun getStringSet(key: String, defValues: MutableSet<String>?) = defValues
 
@@ -78,5 +81,18 @@ class PrefsTest {
         assertEquals(45, Prefs(store).rotationSeconds)
         Prefs(store).rotationSeconds = 12
         assertEquals(45, Prefs(store).rotationSeconds)
+    }
+
+    @Test
+    fun inputOverridesPersistByInputId() {
+        val store = MemPrefs()
+        assertEquals(emptyMap<String, InputOverride>(), Prefs(store).inputOverrides)
+        Prefs(store).inputOverrides =
+            mapOf("a/.B/HW3" to InputOverride("Xbox", false), "x" to InputOverride(hidden = true))
+        val back = Prefs(store).inputOverrides
+        assertEquals(InputOverride("Xbox", false), back["a/.B/HW3"])
+        assertEquals(true, back["x"]?.hidden)
+        Prefs(store).inputOverrides = emptyMap()
+        assertEquals(emptyMap<String, InputOverride>(), Prefs(store).inputOverrides)
     }
 }

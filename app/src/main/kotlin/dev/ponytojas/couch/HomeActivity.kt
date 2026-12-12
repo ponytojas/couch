@@ -87,6 +87,10 @@ class HomeActivity : ComponentActivity() {
                 androidx.compose.runtime.withFrameNanos {}
                 state.reloadWatchNext()
             }
+            LaunchedEffect(Unit) {
+                androidx.compose.runtime.withFrameNanos {}
+                if (!app.safeMode) state.startInputs()
+            }
             LaunchedEffect(Secrets.version) {
                 androidx.compose.runtime.withFrameNanos {}
                 state.reloadTmdb()
@@ -157,6 +161,7 @@ class HomeActivity : ComponentActivity() {
         try {
             unregisterReceiver(packages)
         } catch (_: Throwable) {}
+        state.stopInputs()
         scope.cancel()
         super.onDestroy()
     }

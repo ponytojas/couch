@@ -38,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import dev.ponytojas.couch.R
+import dev.ponytojas.couch.core.InputSignal
 import dev.ponytojas.couch.core.Zone
 import dev.ponytojas.couch.data.Secrets
 import dev.ponytojas.couch.gen.Tokens
@@ -163,8 +164,9 @@ private fun Avatar(bmp: ImageBitmap?, size: Float) {
 }
 
 /**
- * The small glass panel under the pill: the TV's settings first, couch's second. Same glass as the
- * pill; the selected entry carries the small accent mark.
+ * The small glass panel under the pill: the TV's settings first, couch's second, then the
+ * "Entradas" section with the TV's inputs. Same glass as the pill; the selected entry carries the
+ * small accent mark.
  */
 @Composable
 private fun PillPanel(state: HomeState, hero: Hero) {
@@ -177,7 +179,7 @@ private fun PillPanel(state: HomeState, hero: Hero) {
         )
     ) {
         Column(
-            Modifier.width(s.dp(Tokens.Layout.tileCard.w))
+            Modifier.width(s.dp(Tokens.Layout.tileCard.w * PANEL_WIDTH))
                 .onGloballyPositioned { at = it.positionInRoot() }
                 .clip(shape)
                 .drawBehind {
@@ -187,17 +189,59 @@ private fun PillPanel(state: HomeState, hero: Hero) {
                 .border(s.dp(Tokens.Border.thin), Tokens.Palette.glassEdge, shape)
                 .padding(s.dp(Tokens.Space.s3))
         ) {
-            PanelItem.entries.forEachIndexed { i, item ->
-                SettingsItem(
-                    stringResource(
-                        when (item) {
-                            PanelItem.TV_SETTINGS -> R.string.pill_tv_settings
-                            PanelItem.COUCH_SETTINGS -> R.string.pill_couch_settings
+            state.panelEntries.forEachIndexed { i, entry ->
+                val selected = i == state.panelIndex
+                when (entry) {
+                    PanelEntry.TvSettings ->
+                        SettingsItem(stringResource(R.string.pill_tv_settings), selected)
+                    PanelEntry.CouchSettings ->
+                        SettingsItem(stringResource(R.string.pill_couch_settings), selected)
+                    is PanelEntry.Input -> {
+                        if (i == FIRST_INPUT) {
+                            Spacer(Modifier.height(s.dp(Tokens.Space.s3)))
+                            CText(
+                                stringResource(R.string.pill_inputs),
+                                Tokens.Type.sm,
+                                Tokens.Palette.textMuted,
+                                modifier =
+                                    Modifier.padding(
+                                        start = s.dp(Tokens.Space.s6),
+                                        bottom = s.dp(Tokens.Space.s2),
+                                    ),
+                            )
                         }
-                    ),
-                    selected = i == state.panelIndex,
+                        val input = entry.input
+                        InputItem(
+                            input.name,
+                            input.kind,
+                            selected,
+                            trailing =
+                                when (input.signal) {
+                                    InputSignal.DISCONNECTED ->
+                                        stringResource(R.string.input_no_signal)
+                                    InputSignal.STANDBY -> stringResource(R.string.input_standby)
+                                    else -> null
+                                },
+                            dim = input.signal == InputSignal.DISCONNECTED,
+                        )
+                    }
+                }
+            }
+            if (state.inputError) {
+                Spacer(Modifier.height(s.dp(Tokens.Space.s3)))
+                CText(
+                    stringResource(R.string.input_error),
+                    Tokens.Type.sm,
+                    Tokens.Palette.textMuted,
+                    modifier = Modifier.padding(horizontal = s.dp(Tokens.Space.s6)),
                 )
             }
         }
     }
 }
+
+/** The two settings come first; the inputs start at this entry. */
+private const val FIRST_INPUT = 2
+
+/** Panel width in tile-card widths (room for "PlayStation 4" and "Sin señal"). */
+private const val PANEL_WIDTH = 1.2f

@@ -4,9 +4,12 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
+import dev.ponytojas.couch.core.InputLaunch
 import dev.ponytojas.couch.core.LaunchPolicy
 import dev.ponytojas.couch.core.LinkClassifier
 import dev.ponytojas.couch.core.LinkKind
+import dev.ponytojas.couch.core.TvInput
 import dev.ponytojas.couch.core.WatchNextItem
 import dev.ponytojas.couch.data.AppEntry
 
@@ -71,6 +74,30 @@ class Launcher(private val context: Context) {
             Intent(android.provider.Settings.ACTION_SETTINGS)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
+        true
+    }
+
+    /**
+     * Switches the TV to an input: ACTION_VIEW on its passthrough URI (ports) or channel URI
+     * (tuner, [channelId] from the system's channel list). Resolved first; a tuner without a
+     * channel falls back to opening the Live TV app itself. False when nothing handles it.
+     */
+    fun openInput(input: TvInput, channelId: Long?): Boolean = guarded {
+        val uri = InputLaunch.uriFor(input.kind, input.id, channelId)
+        val intent =
+            if (uri != null) {
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri.toUri(), InputLaunch.CHANNEL_TYPE)
+                    .addFlags(InputLaunch.FLAGS)
+            } else {
+                context.packageManager
+                    .getLeanbackLaunchIntentForPackage(InputLaunch.LIVE_TV_PACKAGE)
+                    ?.addFlags(InputLaunch.FLAGS)
+            }
+        if (intent == null || context.packageManager.resolveActivity(intent, 0) == null) {
+            return@guarded false
+        }
+        context.startActivity(intent)
         true
     }
 

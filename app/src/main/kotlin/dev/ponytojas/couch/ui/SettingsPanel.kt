@@ -1,18 +1,27 @@
 package dev.ponytojas.couch.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -22,17 +31,24 @@ import dev.ponytojas.couch.tmdb.KeyState
 
 private const val PANEL_CARDS = 3f
 
+/** Share of the screen height the panel may take before it scrolls. */
+private const val PANEL_MAX_HEIGHT = 0.9f
+
 /** Overlay panel (the second glass layer): hidden apps and the way back to another launcher. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SettingsPanel(state: HomeState) {
     val s = LocalScale.current
-    Box(
+    BoxWithConstraints(
         Modifier.fillMaxSize().background(Tokens.Palette.scrim),
         contentAlignment = Alignment.Center,
     ) {
+        // The panel never outgrows the screen: it scrolls to keep the selected row in view.
         Column(
             Modifier.width(s.dp(Tokens.Layout.tileCard.w * PANEL_CARDS))
+                .heightIn(max = maxHeight * PANEL_MAX_HEIGHT)
                 .background(Tokens.Palette.glass, RoundedCornerShape(s.dp(Tokens.Radius.xl)))
+                .verticalScroll(rememberScrollState())
                 .padding(s.dp(Tokens.Space.s12))
         ) {
             CText(
@@ -93,10 +109,28 @@ fun SettingsPanel(state: HomeState) {
                         )
                         Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
                     }
+                    is SettingsRow.Input ->
+                        if (i == 0 || rows[i - 1] !is SettingsRow.Input) {
+                            Spacer(Modifier.height(s.dp(Tokens.Space.s6)))
+                            CText(
+                                stringResource(R.string.panel_inputs),
+                                Tokens.Type.sm,
+                                Tokens.Palette.textMuted,
+                            )
+                            Spacer(Modifier.height(s.dp(Tokens.Space.s1)))
+                            CText(
+                                stringResource(R.string.panel_inputs_help),
+                                Tokens.Type.sm,
+                                Tokens.Palette.textMuted,
+                                maxLines = 2,
+                            )
+                            Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
+                        }
                     is SettingsRow.Unhide -> Unit
                 }
                 val label =
                     when (row) {
+                        is SettingsRow.Input -> ""
                         is SettingsRow.Unhide ->
                             stringResource(R.string.panel_show_app, row.app.label)
                         SettingsRow.TmdbKey -> stringResource(R.string.panel_tmdb_enter)
@@ -107,7 +141,25 @@ fun SettingsPanel(state: HomeState) {
                                 stringResource(R.string.panel_rotation_every, state.rotationSeconds)
                         SettingsRow.SwitchLauncher -> stringResource(R.string.panel_switch_launcher)
                     }
-                SettingsItem(label, selected = i == state.settingsIndex)
+                val selected = i == state.settingsIndex
+                val view = remember { BringIntoViewRequester() }
+                LaunchedEffect(selected) { if (selected) view.bringIntoView() }
+                Box(Modifier.bringIntoViewRequester(view)) {
+                    if (row is SettingsRow.Input) {
+                        val input = row.input
+                        InputItem(
+                            input.name,
+                            input.kind,
+                            selected,
+                            trailing =
+                                if (input.hidden) stringResource(R.string.input_hidden) else null,
+                            dim = input.hidden,
+                            note = if (input.name != input.systemLabel) input.systemLabel else null,
+                        )
+                    } else {
+                        SettingsItem(label, selected)
+                    }
+                }
             }
             Spacer(Modifier.height(s.dp(Tokens.Space.s4)))
             CText(

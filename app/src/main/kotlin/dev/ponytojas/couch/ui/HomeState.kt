@@ -19,17 +19,24 @@ import dev.ponytojas.couch.core.DockOrder
 import dev.ponytojas.couch.core.FocusNav
 import dev.ponytojas.couch.core.FocusState
 import dev.ponytojas.couch.core.HeroRotation
+import dev.ponytojas.couch.core.InputKind
+import dev.ponytojas.couch.core.InputList
+import dev.ponytojas.couch.core.InputOverride
+import dev.ponytojas.couch.core.InputOverrides
 import dev.ponytojas.couch.core.LaunchPolicy
 import dev.ponytojas.couch.core.OkAction
 import dev.ponytojas.couch.core.OkRoute
 import dev.ponytojas.couch.core.RotationMemory
 import dev.ponytojas.couch.core.RotationTimer
+import dev.ponytojas.couch.core.SystemInput
+import dev.ponytojas.couch.core.TvInput
 import dev.ponytojas.couch.core.WatchNextItem
 import dev.ponytojas.couch.core.Zone
 import dev.ponytojas.couch.data.AppEntry
 import dev.ponytojas.couch.data.AppSource
 import dev.ponytojas.couch.data.Prefs
 import dev.ponytojas.couch.data.Secrets
+import dev.ponytojas.couch.data.TvInputSource
 import dev.ponytojas.couch.data.WatchNextSource
 import dev.ponytojas.couch.gen.Tokens
 import dev.ponytojas.couch.img.ImageLoader
@@ -97,6 +104,9 @@ sealed interface SettingsRow {
     /** Seconds between rest-hero rotations; OK cycles 30 / 45 / 60 / off. */
     data object Rotation : SettingsRow
 
+    /** One TV input: OK renames it, MENU hides or shows it in the pill panel. */
+    data class Input(val input: TvInput) : SettingsRow
+
     data object SwitchLauncher : SettingsRow
 }
 
@@ -110,10 +120,13 @@ private sealed interface RotItem {
 /** Where the rotation is: the dock app it belongs to and the item shown. */
 private data class RotPos(val scope: String?, val index: Int)
 
-/** The two entries of the panel under the pill. */
-enum class PanelItem {
-    TV_SETTINGS,
-    COUCH_SETTINGS,
+/** An entry of the panel under the pill: the two settings, then the TV inputs. */
+sealed interface PanelEntry {
+    data object TvSettings : PanelEntry
+
+    data object CouchSettings : PanelEntry
+
+    data class Input(val input: TvInput) : PanelEntry
 }
 
 /** The result of a TMDB lookup for one item; a failed lookup is retried after [RETRY_MS]. */
@@ -187,6 +200,27 @@ class HomeState(
     var panelIndex by mutableStateOf(0)
         private set
 
+    private val inputSource = TvInputSource(context)
+    private var systemInputs by mutableStateOf<List<SystemInput>>(emptyList())
+    private var inputOverrides by mutableStateOf(prefs.inputOverrides)
+    private var inputWatch: (() -> Unit)? = null
+    private var inputsJob: Job? = null
+
+    /** Every input the system lists with the user's names and hidden flags (couch settings). */
+    val allInputs: List<TvInput> by derivedStateOf {
+        InputList.merge(systemInputs, inputOverrides)
+    }
+
+    /** The panel's entries: TV settings, couch settings, then the inputs not hidden. */
+    val panelEntries: List<PanelEntry> by derivedStateOf {
+        listOf(PanelEntry.TvSettings, PanelEntry.CouchSettings) +
+            InputList.visible(allInputs).map { PanelEntry.Input(it) }
+    }
+
+    /** True for a moment after an input could not be opened. */
+    var inputError by mutableStateOf(false)
+        private set
+
     /** null while a key is being checked. */
     var tmdbState by mutableStateOf<KeyState?>(KeyState.NONE)
         private set
@@ -249,6 +283,7 @@ class HomeState(
         hiddenApps.map { SettingsRow.Unhide(it) } +
             SettingsRow.TmdbKey +
             SettingsRow.Rotation +
+            allInputs.map { SettingsRow.Input(it) } +
             SettingsRow.SwitchLauncher
     }
 
@@ -824,7 +859,8 @@ class HomeState(
     }
 
     private fun movePanel(d: Dir) {
-        val last = PanelItem.entries.size - 1
+        val last = panelEntries.size - 1
+        inputError = false
         when (d) {
             Dir.UP -> panelIndex = maxOf(panelIndex - 1, 0)
             // Down past the last entry closes the panel and carries on down.
@@ -839,17 +875,68 @@ class HomeState(
     }
 
     private fun activatePanel() {
-        when (PanelItem.entries[panelIndex]) {
-            PanelItem.TV_SETTINGS -> {
+        when (val entry = panelEntries.getOrNull(panelIndex)) {
+            PanelEntry.TvSettings -> {
                 panelOpen = false
                 launcher.openTvSettings()
             }
-            PanelItem.COUCH_SETTINGS -> {
+            PanelEntry.CouchSettings -> {
                 panelOpen = false
                 screen = Screen.SETTINGS
                 settingsIndex = 0
             }
+            is PanelEntry.Input -> openInput(entry.input)
+            null -> Unit
         }
+    }
+
+    private fun openInput(input: TvInput) {
+        scope.launch {
+            val channel =
+                if (input.kind == InputKind.LIVE_TV) {
+                    withContext(Dispatchers.IO) { inputSource.firstChannel(input.id) }
+                } else null
+            if (launcher.openInput(input, channel)) {
+                panelOpen = false
+            } else {
+                inputError = true
+                delay(ERROR_MS)
+                inputError = false
+            }
+        }
+    }
+
+    /** Starts following the TV's inputs (call once the first frame is out). */
+    fun startInputs() {
+        if (inputWatch != null) return
+        inputWatch = inputSource.watch { reloadInputs() }
+        reloadInputs()
+    }
+
+    fun stopInputs() {
+        inputWatch?.invoke()
+        inputWatch = null
+        inputsJob?.cancel()
+    }
+
+    /** Reads the system's input list off the main thread; bursts of changes are merged. */
+    fun reloadInputs(delayMs: Long = INPUT_DEBOUNCE_MS) {
+        inputsJob?.cancel()
+        inputsJob = scope.launch {
+            delay(delayMs)
+            val list = withContext(Dispatchers.IO) { inputSource.load() }
+            if (list != systemInputs) systemInputs = list
+            panelIndex = panelIndex.coerceIn(0, panelEntries.size - 1)
+        }
+    }
+
+    private fun setOverride(id: String, change: (InputOverride) -> InputOverride) {
+        val next = HashMap(inputOverrides)
+        val o = change(next[id] ?: InputOverride())
+        if (o.isDefault) next.remove(id) else next[id] = o
+        inputOverrides = next
+        prefs.inputOverrides = next
+        panelIndex = panelIndex.coerceIn(0, panelEntries.size - 1)
     }
 
     private fun moveSettings(d: Dir) {
@@ -887,6 +974,8 @@ class HomeState(
             OkAction.OPEN_PANEL -> {
                 panelOpen = true
                 panelIndex = 0
+                inputError = false
+                reloadInputs(delayMs = 0L)
             }
             OkAction.OPEN_CARD -> activateCard()
             OkAction.LAUNCH_APP ->
@@ -924,6 +1013,18 @@ class HomeState(
                 prefs.rotationSeconds = rotationSeconds
                 syncRotation()
             }
+            is SettingsRow.Input -> {
+                val input = row.input
+                TextDialog.show(
+                    context,
+                    title = context.getString(R.string.input_rename_title, input.systemLabel),
+                    hint = context.getString(R.string.input_rename_hint),
+                    initial = input.name,
+                    masked = false,
+                ) { text ->
+                    setOverride(input.id) { it.copy(name = InputOverrides.clean(text)) }
+                }
+            }
             SettingsRow.SwitchLauncher -> launcher.switchLauncher()
             null -> Unit
         }
@@ -939,6 +1040,10 @@ class HomeState(
 
     private fun menu() {
         when {
+            screen == Screen.SETTINGS -> {
+                val row = settingsRows.getOrNull(settingsIndex) as? SettingsRow.Input ?: return
+                setOverride(row.input.id) { it.copy(hidden = !row.input.hidden) }
+            }
             screen != Screen.HOME -> Unit
             editing -> hideFocused()
             focus.zone == Zone.GRID && focusedTile is Tile.App -> enterEdit()
@@ -985,6 +1090,8 @@ class HomeState(
     }
 
     private companion object {
+        const val INPUT_DEBOUNCE_MS = 300L
+        const val ERROR_MS = 4_000L
         const val DEBOUNCE_MS = 2_000L
         const val STALE_MS = 60_000L
         const val LOOKUP_TIMEOUT_MS = 4_000L

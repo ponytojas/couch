@@ -33,6 +33,15 @@
     <string name="rec_available">Disponible en %1$s</string>
     <string name="pill_tv_settings">Ajustes de la TV</string>
     <string name="pill_couch_settings">Ajustes de couch</string>
+    <string name="pill_inputs">Entradas</string>
+    <string name="input_no_signal">Sin señal</string>
+    <string name="input_standby">En espera</string>
+    <string name="input_error">No se pudo abrir la entrada</string>
+    <string name="input_rename_title">Nombre para %1$s</string>
+    <string name="input_rename_hint">Escribe un nombre y pulsa OK. Vacío restablece el del sistema.</string>
+    <string name="panel_inputs">Entradas de la TV</string>
+    <string name="panel_inputs_help">OK cambia el nombre. Menú oculta o muestra la entrada.</string>
+    <string name="input_hidden">Oculta</string>
     <string name="panel_tmdb">TMDB</string>
     <string name="panel_tmdb_none">Sin clave: introdúcela para ver recomendaciones y fondos de películas</string>
     <string name="panel_tmdb_checking">Comprobando la clave…</string>

@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import dev.ponytojas.couch.core.DockOrder
 import dev.ponytojas.couch.core.HeroRotation
+import dev.ponytojas.couch.core.InputOverride
+import dev.ponytojas.couch.core.InputOverrides
 
 /** User order, hidden apps and the early-crash counter. Plain SharedPreferences, no secrets. */
 class Prefs(private val sp: SharedPreferences) {
@@ -34,6 +36,11 @@ class Prefs(private val sp: SharedPreferences) {
         // commit = true: the process may be about to die.
         set(v) = sp.edit(commit = true) { putInt(KEY_CRASHES, v) }
 
+    /** The user's names and hidden flags for TV inputs, keyed by input id. */
+    var inputOverrides: Map<String, InputOverride>
+        get() = InputOverrides.decode(sp.getString(KEY_INPUTS, "")!!)
+        set(v) = sp.edit { putString(KEY_INPUTS, InputOverrides.encode(v)) }
+
     fun mergedOrder(installed: List<String>): List<String> {
         val merged = DockOrder.merge(order, installed)
         if (merged != order) order = merged
@@ -44,6 +51,7 @@ class Prefs(private val sp: SharedPreferences) {
         const val KEY_ORDER = "order"
         const val KEY_HIDDEN = "hidden"
         const val KEY_ASKED = "permission_asked"
+        const val KEY_INPUTS = "tv_inputs"
         const val KEY_ROTATION = "hero_rotation_seconds"
         const val KEY_CRASHES = "early_crashes"
     }

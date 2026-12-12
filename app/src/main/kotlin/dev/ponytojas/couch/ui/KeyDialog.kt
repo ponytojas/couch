@@ -17,12 +17,18 @@ import dev.ponytojas.couch.R
 import dev.ponytojas.couch.gen.Tokens
 
 /**
- * The TMDB key is typed in a small platform dialog (EditText, masked, no suggestions): the system
- * keyboard takes over, and the text never passes through Compose or a log. [onDone] gets the text
- * (empty removes the stored key).
+ * Text typed in a small platform dialog (EditText): the system keyboard takes over, and the text
+ * never passes through Compose or a log. [onDone] gets the text (empty clears it).
  */
-object KeyDialog {
-    fun show(context: Context, onDone: (String) -> Unit) {
+object TextDialog {
+    fun show(
+        context: Context,
+        title: String,
+        hint: String,
+        initial: String = "",
+        masked: Boolean,
+        onDone: (String) -> Unit,
+    ) {
         val scale =
             Scale(
                 context.resources.configuration.screenWidthDp / Tokens.Layout.maxWidth,
@@ -46,22 +52,23 @@ object KeyDialog {
                 setTextColor(color)
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, scale.px(size))
             }
-        box.addView(
-            label(
-                context.getString(R.string.panel_tmdb),
-                Tokens.Type.md,
-                Tokens.Palette.text.toArgb(),
-            )
-        )
+        box.addView(label(title, Tokens.Type.md, Tokens.Palette.text.toArgb()))
         val field =
             EditText(context).apply {
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                inputType =
+                    InputType.TYPE_CLASS_TEXT or
+                        if (masked) InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 isSingleLine = true
                 setTextColor(Tokens.Palette.text.toArgb())
                 setHintTextColor(Tokens.Palette.textMuted.toArgb())
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, scale.px(Tokens.Type.md))
-                hint = context.getString(R.string.panel_tmdb_field_hint)
+                this.hint = hint
+                if (initial.isNotEmpty()) {
+                    setText(initial)
+                    selectAll()
+                }
                 setOnEditorActionListener { v, _, _ ->
                     onDone(v.text.toString())
                     dialog.dismiss()
@@ -84,4 +91,16 @@ object KeyDialog {
         dialog.show()
         field.requestFocus()
     }
+}
+
+/** The TMDB key dialog: masked, no suggestions. */
+object KeyDialog {
+    fun show(context: Context, onDone: (String) -> Unit) =
+        TextDialog.show(
+            context,
+            title = context.getString(R.string.panel_tmdb),
+            hint = context.getString(R.string.panel_tmdb_field_hint),
+            masked = true,
+            onDone = onDone,
+        )
 }

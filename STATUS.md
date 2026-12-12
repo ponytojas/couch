@@ -343,6 +343,30 @@ pair), so no budget was missed and the fixed last-watched fallback was not neede
 - 20 returns to HOME from our own test app (floor-views, uninstalled after): `am start -W` TotalTime median 64 ms
   (56-78, one 147 ms); gfxinfo over the 20 returns 89 frames, 33 janky (about 1.6 per return, the resume/transition frames).
 
+## Round 14 (2026-12-12): TV inputs in the pill panel
+
+- Pill panel (Zone.PILL, OK on the pill): "Ajustes de la TV", "Ajustes de couch", then the section "Entradas" with the TV's inputs
+  (icon HDMI plug / antenna / jack drawn as strokes, name, "Sin señal" and a dimmed row when disconnected, "En espera" for standby).
+  The panel still opens on the first settings item, so a double OK never switches input.
+- Source: `TvInputManager.getTvInputList()` needs no permission on API 29 (hidden inputs dropped with `isHidden`, label from
+  `loadCustomLabel`/`loadLabel`, `getInputState`); channel query for the tuner uses READ_TV_LISTINGS (granted). Registered
+  `TvInputCallback` (added/removed/updated/state) from the first frame to `onDestroy`, unregistered there; list reloaded off the
+  main thread, debounced 300 ms, and on every panel open.
+- Merge (`core/TvInputs.kt`, tested): one tuner entry (first with channels), passthrough inputs in system order, a port input is
+  replaced by its HDMI-CEC device child (same screen, better name); user names/hidden flags by input id override the system.
+  Saved names of inputs not listed (CEC device off) are kept in prefs, just not shown.
+- Launch: ACTION_VIEW, type `vnd.android.cursor.item/channel`, flags NEW_TASK|CLEAR_TOP; HDMI/composite -> passthrough URI, tuner
+  -> `content://android.media.tv/channel/<first channel>`, no channel -> tvx LEANBACK launch intent. `resolveActivity` first; if it
+  fails a quiet line "No se pudo abrir la entrada" shows 4 s.
+- Couch settings: per input a row (OK renames with the on-TV text dialog, empty resets; MENU hides/shows); settings panel now scrolls
+  (max 90 % height). `KeyDialog` is built on a generic `TextDialog`.
+- TV (read-only checks): `resolve-activity` resolves passthrough, channel and tvx launch intents to `com.sony.dtv.tvx/.MainActivity`.
+  Intents not fired in this round (HDMI switching verified by the user on 2026-12-11). Shots in shots/2026-12-12-r14/.
+- Bench after install: PSS 37-40 MB, jank 0 % (59 frames), APK 1063 KB.
+- Not verified on the TV: couch-settings screen with input rows (would need OK on a panel item), rename dialog, tuner launch,
+  no separate fresh-eyes critique subagent was available in this session (self-critique only: panel bottom overlaps the first card
+  row slightly while open).
+
 ## Probes (read-only)
 
 - `wm size` 1920x1080 (physical); `wm density` physical 320, override 290 (effective 290 dpi, so 1 dp = 1.8125 px,
