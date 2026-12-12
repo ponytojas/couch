@@ -1,0 +1,38 @@
+package dev.ponytojas.couch.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BoxBlurTest {
+    private fun gray(v: Int) = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+
+    @Test
+    fun flatImageStaysFlat() {
+        val px = IntArray(12 * 7) { gray(100) }
+        BoxBlur.apply(px, 12, 7, 3)
+        assertTrue(px.all { it == gray(100) })
+    }
+
+    @Test
+    fun brightPixelSpreadsAndKeepsEnergy() {
+        val w = 21
+        val h = 21
+        val px = IntArray(w * h) { gray(0) }
+        px[10 * w + 10] = gray(255)
+        BoxBlur.apply(px, w, h, 2, passes = 1)
+        assertTrue((px[10 * w + 10] and 0xFF) < 255)
+        assertTrue((px[10 * w + 11] and 0xFF) > 0)
+        val sum = px.sumOf { it and 0xFF }
+        assertTrue("energy $sum", sum in 240..255)
+        assertEquals(0xFF, px[0] ushr 24)
+    }
+
+    @Test
+    fun tintMovesPixelsTowardTheColour() {
+        val px = intArrayOf(gray(200), gray(0))
+        BoxBlur.tint(px, gray(100), 0.5f)
+        assertEquals(gray(150), px[0])
+        assertEquals(gray(50), px[1])
+    }
+}
