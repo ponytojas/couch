@@ -105,7 +105,7 @@ class TmdbService(
     fun providerTop(ids: List<Int>): List<Enrichment> {
         val k = key()?.takeIf { it.isNotBlank() } ?: return emptyList()
         if (ids.isEmpty()) return emptyList()
-        val tKey = "top:" + ids.joinToString(",")
+        val tKey = "top8:" + ids.joinToString(",")
         val found: List<Pair<MediaType, Int>> =
             cache.fresh(tKey)?.value?.let { readIds(it) }
                 ?: run {

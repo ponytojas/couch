@@ -298,6 +298,32 @@ pair), so no budget was missed and the fixed last-watched fallback was not neede
 - Bench (couch as HOME): PSS 51.9-52.6 MB, 0 of 58 janky, 6/7/9/11 ms; herotest 728 frames, 0 janky, 5/6/7/9, PSS 42.3 MB.
   bench2's cold-start numbers are not comparable now (couch is HOME and stays resident; TotalTime 0-85 ms).
 
+## Round 11 (2026-12-12): rest-hero rotation, YouTube title, OK routing
+
+- Bug 1 cause: at rest the dock hero came from `restItem()`, the Continue Watching item of the focused app, and
+  `heroOf(item)` for a LOW_RES app returned the item's title (the video title) with `keepArt`. Now the rest hero ignores
+  LOW_RES items (`restHero()` in `HomeState`), so YouTube falls to `dockHero()`: only the app name over the previous
+  picture. A YouTube card in the content row still shows the video title.
+- Bug 2: in the code the dock/grid OK already went `activate() -> launcher.openApp(app)` (the app's leanback launch
+  intent, no link); no path sends the hero's deep link from a tile. What can look like it: after a card opens an item
+  (`CLEAR_TASK` + link) the app's task keeps that screen, and a plain launch of the app brings that task back (stock
+  launcher behaviour, `RESET_TASK_IF_NEEDED`). The routing is now one pure function (`OkRoute`) with a unit test that
+  pins "GRID zone = launch the app, SHELF zone = open the card". Not verified on the TV (OK is never pressed there).
+- Rotation: `core/HeroRotation.kt` (candidates: first/rest item, own Continue Watching, provider top titles, deduped by
+  title, max 10; `RotationTimer` pure timer: key press resets, pause = inactive, prefetch 5 s before the switch),
+  `HomeState.rotationScope/rotationDots/rotationTick`, driver loop in `HomeScreen` (500 ms poll, only while rotating and
+  resumed), pauses via `onPause`, ↑ row, pill panel, settings, edit mode. Provider discover list 4 -> 8 (cache key
+  `top8:` so the old 4-item cache is not reused). Interval in "Ajustes de couch" (OK cycles 30/45/60/off, default 45,
+  `Prefs.rotationSeconds`). The next item is looked up and its image prefetched to disk only; the crossfade is the usual
+  `Hero.show` (two bitmaps alive at most).
+- Dots: bottom-centre just above the dock (tvOS puts its carousel mark there, refs 01/08; under the metadata they
+  would crowd the progress bar and the "Disponible en" line). `color.text`, others 40 %.
+- Style: PRINCIPLES 2 + forbidden.md + changelog updated in the style repo (own commit).
+- Soak (HBO Max resting, rotation 30 s via a temporary uncommitted build, then the release was reinstalled): 5 min,
+  about 10 switches, PSS 40.1 -> 38.6 MB, 209 frames rendered, 1 janky (0.48 %), p50/p90/p95/p99 5/8/9/13 ms.
+- bench2 (release 979 KB): PSS 47.2 MB, 0 of 58 janky, 5/8/9/11 ms; herotest 725 frames, 0 janky, 5/6/7/9, PSS 34.9 MB.
+- Shots: `shots/2026-12-12-r11/` (not committed).
+
 ## Probes (read-only)
 
 - `wm size` 1920x1080 (physical); `wm density` physical 320, override 290 (effective 290 dpi, so 1 dp = 1.8125 px,
