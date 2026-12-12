@@ -52,3 +52,32 @@ class MiscCoreTest {
         assertEquals(emptyList<String>(), DiskTrim.plan(files, 30))
     }
 }
+
+class ContinueWatchingTest {
+    private fun item(id: Long, pkg: String, at: Long, pos: Long = 0, code: String? = null) =
+        WatchNextItem(id, pkg, "t$id", null, null, null, 100, pos, at, code = code)
+
+    @Test
+    fun mergesAppsNewestFirstAndSkipsRejected() {
+        val m =
+            mapOf(
+                "a" to listOf(item(1, "a", 10), item(2, "a", 5)),
+                "b" to listOf(item(3, "b", 20), item(4, "b", 10)),
+                "hidden" to listOf(item(5, "hidden", 99)),
+            )
+        val out = ContinueWatching.merge(m, { it != "hidden" })
+        assertEquals(listOf(3L, 4L, 1L, 2L), out.map { it.id })
+        assertEquals(2, ContinueWatching.merge(m, { true }, limit = 2).size)
+    }
+
+    @Test
+    fun progressLineAndKind() {
+        assertEquals("T5 E2 · 56 %", item(1, "a", 0, pos = 56, code = "T5 E2").progressLine)
+        assertEquals("56 %", item(1, "a", 0, pos = 56).progressLine)
+        assertEquals(null, item(1, "a", 0).progressLine)
+        assertEquals(true, item(1, "a", 0, code = "E1").isSeries)
+        assertEquals(false, item(1, "a", 0).isSeries)
+        assertEquals(true, item(1, "a", 0).copy(mediaType = 2).isSeries)
+        assertEquals(false, item(1, "a", 0).copy(mediaType = 0).isSeries)
+    }
+}

@@ -65,6 +65,9 @@ object ImageLoader {
     private const val HERO_H = 720
     private const val HERO_ENTRIES = 2
 
+    /** TMDB art is text-free: it gets the left-side shade instead of the title ellipse. */
+    private const val TMDB_IMAGES = "https://image.tmdb.org/"
+
     private lateinit var appContext: Context
     private lateinit var diskDir: File
     private val writes = AtomicInteger()
@@ -151,7 +154,7 @@ object ImageLoader {
                 // The disk copy is unshaded: the blurred copies come from the plain art, the
                 // legibility shade is baked in afterwards, only into the bitmap that is drawn.
                 Backdrop.offer(src, soft)
-                shadeHero(soft)
+                shadeHero(soft, side = src.uri.startsWith(TMDB_IMAGES))
                 val out = toHardware(soft)
                 heroes.put(src.key, out)
                 out
@@ -164,12 +167,12 @@ object ImageLoader {
     }
 
     /** Bakes the legibility gradients into the art, row by row (see [Shade]). */
-    private fun shadeHero(bmp: Bitmap) {
+    private fun shadeHero(bmp: Bitmap, side: Boolean) {
         val row = IntArray(HERO_W)
         val bg = Tokens.Palette.bg.toArgb()
         for (y in 0 until HERO_H) {
             bmp.getPixels(row, 0, HERO_W, 0, y, HERO_W, 1)
-            Shade.row(row, y, HERO_W, HERO_H, bg, Backdrop.ANCHOR_X, Backdrop.ANCHOR_Y)
+            Shade.row(row, y, HERO_W, HERO_H, bg, Backdrop.ANCHOR_X, Backdrop.ANCHOR_Y, side)
             bmp.setPixels(row, 0, HERO_W, 0, y, HERO_W, 1)
         }
     }

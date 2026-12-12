@@ -52,3 +52,23 @@ class ShadeTest {
         assertEquals(26f, r.toFloat(), 2f)
     }
 }
+
+class ShadeSideTest {
+    @Test
+    fun sideShadeIsStrongestAtTheLeftEdgeAndClearBeyondItsReach() {
+        val w = 1280
+        val h = 720
+        val left = Shade.alpha(0, 100, w, h, 0f, 0f, side = true)
+        val mid = Shade.alpha((w * 0.3f).toInt(), 100, w, h, 0f, 0f, side = true)
+        val far = Shade.alpha((w * 0.7f).toInt(), 100, w, h, 0f, 0f, side = true)
+        org.junit.Assert.assertEquals(Shade.SIDE_ALPHA, left, 0.001f)
+        org.junit.Assert.assertTrue(mid in 0.05f..left)
+        org.junit.Assert.assertEquals(0f, far, 0.001f)
+    }
+
+    @Test
+    fun sideShadeKeepsTheBottomFade() {
+        val a = Shade.alpha(900, 700, 1280, 720, 0f, 0f, side = true)
+        org.junit.Assert.assertTrue(a > 0.5f)
+    }
+}

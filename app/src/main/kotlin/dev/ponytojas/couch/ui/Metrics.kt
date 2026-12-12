@@ -33,6 +33,9 @@ object Metrics {
     /** Space a focus label needs under an icon: lift overhang, gap, one line. */
     val appLabelSlot = appOverhang + Tokens.Space.s3 + labelLine
 
-    /** Top of the cards: just above the dock, with the lifted card clear of it. */
-    val cardTop = Tokens.Layout.dockTop - Tokens.Space.s8 - cardOverhang - cardH
+    /** One row down: how far the dock steps when the content row appears (a grid pitch). */
+    val dockStep = appH + Tokens.Space.s20
+
+    /** Top of the cards: just above the stepped-down dock, with the lifted card clear of it. */
+    val cardTop = Tokens.Layout.dockTop + dockStep - Tokens.Space.s8 - cardOverhang - cardH
 }

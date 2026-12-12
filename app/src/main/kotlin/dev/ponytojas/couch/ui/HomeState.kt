@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.ponytojas.couch.R
+import dev.ponytojas.couch.core.ContinueWatching
 import dev.ponytojas.couch.core.Dir
 import dev.ponytojas.couch.core.DockOrder
 import dev.ponytojas.couch.core.FocusNav
@@ -21,15 +22,24 @@ import dev.ponytojas.couch.core.Zone
 import dev.ponytojas.couch.data.AppEntry
 import dev.ponytojas.couch.data.AppSource
 import dev.ponytojas.couch.data.Prefs
+import dev.ponytojas.couch.data.Secrets
 import dev.ponytojas.couch.data.WatchNextSource
 import dev.ponytojas.couch.gen.Tokens
+import dev.ponytojas.couch.img.ImageSrc
 import dev.ponytojas.couch.launch.Launcher
+import dev.ponytojas.couch.tmdb.Enrichment
+import dev.ponytojas.couch.tmdb.KeyState
+import dev.ponytojas.couch.tmdb.ProviderMap
+import dev.ponytojas.couch.tmdb.Tmdb
+import dev.ponytojas.couch.tmdb.TmdbService
+import dev.ponytojas.couch.tmdb.queryFor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class Screen {
     HOME,
@@ -48,8 +58,13 @@ enum class CardAction {
     EXIT_SAFE_MODE,
 }
 
+/** A trending title that plays in an app installed on this TV. */
+data class Recommendation(val e: Enrichment, val app: AppEntry)
+
 sealed interface ShelfCard {
     data class Content(val item: WatchNextItem) : ShelfCard
+
+    data class Recommended(val rec: Recommendation) : ShelfCard
 
     /**
      * A card that asks for something, drawn like a Continue Watching card over the app's banner:
@@ -64,15 +79,45 @@ sealed interface ShelfCard {
 
 sealed interface Tile {
     data class App(val app: AppEntry) : Tile
-
-    data object Settings : Tile
 }
 
 sealed interface SettingsRow {
     data class Unhide(val app: AppEntry) : SettingsRow
 
+    data object TmdbKey : SettingsRow
+
     data object SwitchLauncher : SettingsRow
 }
+
+/** The two entries of the panel under the pill. */
+enum class PanelItem {
+    TV_SETTINGS,
+    COUCH_SETTINGS,
+}
+
+/** The result of a TMDB lookup for one item; a failed lookup is retried after [RETRY_MS]. */
+class Looked(val e: Enrichment?, val at: Long) {
+    companion object {
+        const val RETRY_MS = 60_000L
+    }
+}
+
+/**
+ * What heads the screen. [waiting]: a TMDB lookup is under way, the art and the heading stay as
+ * they are until it answers. [textFree]: the art is a TMDB backdrop (no title in it), so the logo
+ * or the name is drawn over it.
+ */
+data class HeroSpec(
+    val title: String? = null,
+    val meta: String? = null,
+    val line: String? = null,
+    val progress: Float? = null,
+    val art: ImageSrc.Uri? = null,
+    val logo: ImageSrc.Uri? = null,
+    val banner: ImageSrc.App? = null,
+    val textFree: Boolean = false,
+    val waiting: Boolean = false,
+)
 
 /** Everything the home screen shows and how keys change it. Main-thread only. */
 @Stable
@@ -80,6 +125,7 @@ class HomeState(
     private val context: Context,
     private val prefs: Prefs,
     private val launcher: Launcher,
+    private val tmdb: TmdbService,
     private val scope: CoroutineScope,
     val safeMode: Boolean,
     private val requestPermission: () -> Unit,
@@ -112,7 +158,27 @@ class HomeState(
     var access by mutableStateOf(Access.NOT_GRANTED)
         private set
 
-    /** App whose content the shelf shows; follows focus after a short pause. */
+    var panelOpen by mutableStateOf(false)
+        private set
+
+    var panelIndex by mutableStateOf(0)
+        private set
+
+    /** The TMDB key is being typed in the settings panel. */
+    var keyEditing by mutableStateOf(false)
+        private set
+
+    var keyDraft by mutableStateOf("")
+
+    /** null while a key is being checked. */
+    var tmdbState by mutableStateOf<KeyState?>(KeyState.NONE)
+        private set
+
+    private var enrichments by mutableStateOf<Map<String, Looked>>(emptyMap())
+    private var trending by mutableStateOf<List<Enrichment>>(emptyList())
+    private val asked = HashSet<String>()
+
+    /** App whose content the rest hero shows; follows the dock focus after a short pause. */
     var shelfPkg by mutableStateOf<String?>(null)
         private set
 
@@ -133,7 +199,7 @@ class HomeState(
             .filter { it.pkg !in hidden && !LaunchPolicy.hiddenByPolicy(it.pkg, inst) }
     }
 
-    val tiles: List<Tile> by derivedStateOf { visibleApps.map { Tile.App(it) } + Tile.Settings }
+    val tiles: List<Tile> by derivedStateOf { visibleApps.map { Tile.App(it) } }
 
     val hiddenApps: List<AppEntry> by derivedStateOf {
         val inst = allApps.mapTo(HashSet()) { it.pkg }
@@ -141,36 +207,41 @@ class HomeState(
     }
 
     val settingsRows: List<SettingsRow> by derivedStateOf {
-        hiddenApps.map { SettingsRow.Unhide(it) } + SettingsRow.SwitchLauncher
+        hiddenApps.map { SettingsRow.Unhide(it) } + SettingsRow.TmdbKey + SettingsRow.SwitchLauncher
     }
 
     val focusedTile: Tile?
         get() = tiles.getOrNull(focus.index)
 
-    /** Cards of the Top Shelf for the focused app (honest: nothing is invented). */
-    val shelfCards: List<ShelfCard>
-        get() = cardsFor(focusedTile)
+    /** The dock app the rest hero follows (the first row only; deeper rows keep it). */
+    val dockApp: AppEntry?
+        get() = (tiles.firstOrNull { it is Tile.App && it.app.pkg == shelfPkg } as? Tile.App)?.app
 
-    /** Tile whose content the shelf currently shows. */
-    val shelfTile: Tile?
-        get() =
-            if (shelfPkg == SETTINGS_KEY) Tile.Settings
-            else tiles.firstOrNull { it is Tile.App && it.app.pkg == shelfPkg }
+    /** Continue Watching across all visible apps, most recent first. */
+    private val continueWatching: List<WatchNextItem> by derivedStateOf {
+        val inst = installed
+        val shown = visibleApps.mapTo(HashSet()) { it.pkg }
+        ContinueWatching.merge(watchNext, { LaunchPolicy.targetPackage(it, inst) in shown })
+    }
+
+    /** Trending titles playable in an installed, visible app, not already in Continue Watching. */
+    private val recommendations: List<Recommendation> by derivedStateOf {
+        if (safeMode) return@derivedStateOf emptyList()
+        val byPkg = visibleApps.associateBy { it.pkg }
+        val watching = continueWatching.mapTo(HashSet()) { Tmdb.normalize(it.title) }
+        trending.mapNotNull { e ->
+            val pkg = ProviderMap.resolve(e.providers, byPkg.keys) ?: return@mapNotNull null
+            if (e.backdrop == null || Tmdb.normalize(e.title) in watching) return@mapNotNull null
+            Recommendation(e, byPkg.getValue(pkg))
+        }
+    }
 
     /**
-     * Item whose art fills the screen and whose title heads it: the focused card while the focus is
-     * in the cards row, else the first Continue Watching item of the shelf app.
+     * The content row above the dock: what asks for something, Continue Watching, then trending.
      */
-    val heroItem: WatchNextItem?
-        get() {
-            val cards = cardsFor(shelfTile).filterIsInstance<ShelfCard.Content>()
-            val at = if (focus.zone == Zone.SHELF) focus.shelfIndex else 0
-            return (cards.getOrNull(at) ?: cards.firstOrNull())?.item
-        }
-
-    fun cardsFor(tile: Tile?): List<ShelfCard> {
+    val shelfCards: List<ShelfCard> by derivedStateOf {
         if (safeMode) {
-            return listOf(
+            return@derivedStateOf listOf(
                 ShelfCard.Action(
                     CardAction.SWITCH_LAUNCHER,
                     R.string.card_switch_title,
@@ -183,23 +254,145 @@ class HomeState(
                 ),
             )
         }
-        val app = (tile as? Tile.App)?.app ?: return emptyList()
+        val out = ArrayList<ShelfCard>()
         if (access != Access.GRANTED) {
             val denied = access == Access.DENIED
-            return listOf(
+            out +=
                 ShelfCard.Action(
                     CardAction.REQUEST_PERMISSION,
                     if (denied) R.string.card_denied_title else R.string.card_perm_title,
                     if (denied) R.string.card_denied_text else R.string.card_perm_hint_focus,
                 )
+        } else {
+            continueWatching.forEach { out += ShelfCard.Content(it) }
+        }
+        recommendations.forEach { out += ShelfCard.Recommended(it) }
+        out
+    }
+
+    /** True while the content row is out and the dock has stepped down one row. */
+    val revealed: Boolean
+        get() = nav.revealed(focus, shelfCards.size)
+
+    /**
+     * The Continue Watching item the rest hero follows: the dock app's, or (first app) the latest.
+     */
+    private fun restItem(): WatchNextItem? {
+        val app = dockApp ?: return null
+        if (app.pkg == visibleApps.firstOrNull()?.pkg) return continueWatching.firstOrNull()
+        val inst = installed
+        return continueWatching.firstOrNull { LaunchPolicy.targetPackage(it.pkg, inst) == app.pkg }
+    }
+
+    private fun looked(item: WatchNextItem): Looked? {
+        val l = enrichments[item.key()] ?: return null
+        return if (l.e == null && System.currentTimeMillis() - l.at > Looked.RETRY_MS) null else l
+    }
+
+    private fun WatchNextItem.key() = "wn:$id"
+
+    private val enrichActive: Boolean
+        get() = tmdbState != KeyState.NONE && tmdbState != KeyState.INVALID && !safeMode
+
+    private fun bannerOf(app: AppEntry?) = app?.component?.let { ImageSrc.App(it) }
+
+    /** What heads the screen for the current focus. */
+    val hero: HeroSpec by derivedStateOf {
+        val card =
+            if (focus.zone == Zone.SHELF || (focus.zone == Zone.PILL && shelfCards.isNotEmpty()))
+                shelfCards.getOrNull(focus.shelfIndex)
+            else null
+        when (card) {
+            is ShelfCard.Recommended -> heroOf(card.rec)
+            is ShelfCard.Content -> heroOf(card.item)
+            else ->
+                restItem()?.let { heroOf(it) }
+                    ?: HeroSpec(dockApp?.label, banner = bannerOf(dockApp))
+        }
+    }
+
+    private fun heroOf(rec: Recommendation): HeroSpec {
+        val e = rec.e
+        return HeroSpec(
+            title = e.title,
+            meta = e.metaLine,
+            line = context.getString(R.string.rec_available, rec.app.label),
+            art = e.backdrop?.let { ImageSrc.Uri(Tmdb.backdropUrl(it)) },
+            logo = e.logo?.let { ImageSrc.Uri(Tmdb.logoUrl(it)) },
+            banner = bannerOf(rec.app),
+            textFree = e.backdrop != null,
+        )
+    }
+
+    private fun heroOf(item: WatchNextItem): HeroSpec {
+        val owner = allApps.firstOrNull {
+            it.pkg == LaunchPolicy.targetPackage(item.pkg, installed)
+        }
+        val banner = bannerOf(owner ?: dockApp)
+        val own = item.artUri?.let { ImageSrc.Uri(it) }
+        if (!enrichActive) {
+            return HeroSpec(
+                item.title,
+                meta = item.episodeLine,
+                progress = item.progress,
+                art = own,
+                banner = banner,
             )
         }
-        val target = LaunchPolicy.targetPackage(app.pkg, installed)
-        val items =
-            watchNext[app.pkg].orEmpty() +
-                if (target != app.pkg) watchNext[target].orEmpty() else emptyList()
-        return items.map { ShelfCard.Content(it) }
+        val l = looked(item) ?: return HeroSpec(waiting = true)
+        val e = l.e
+        if (e == null) {
+            return HeroSpec(
+                item.title,
+                meta = item.episodeLine,
+                progress = item.progress,
+                art = own,
+                banner = banner,
+            )
+        }
+        val backdrop = e.backdrop?.let { ImageSrc.Uri(Tmdb.backdropUrl(it)) }
+        return HeroSpec(
+            title = e.title,
+            meta = e.metaLine,
+            line = item.progressLine,
+            progress = item.progress,
+            art = backdrop ?: own,
+            logo = e.logo?.let { ImageSrc.Uri(Tmdb.logoUrl(it)) },
+            banner = banner,
+            textFree = backdrop != null,
+        )
     }
+
+    /** Looks up [item] on TMDB once (and again after a failure), off the main thread. */
+    suspend fun ensureEnriched(item: WatchNextItem?) {
+        if (item == null || !enrichActive || looked(item) != null) return
+        if (!asked.add(item.key())) return
+        try {
+            val e =
+                withTimeoutOrNull(LOOKUP_TIMEOUT_MS) {
+                    withContext(Dispatchers.IO) { tmdb.enrich(queryFor(item)) }
+                }
+            enrichments = enrichments + (item.key() to Looked(e, System.currentTimeMillis()))
+        } finally {
+            asked.remove(item.key())
+        }
+    }
+
+    /** The Continue Watching item a hero lookup is for right now (null for recommendations). */
+    val heroItem: WatchNextItem?
+        get() {
+            val card =
+                if (
+                    focus.zone == Zone.SHELF || (focus.zone == Zone.PILL && shelfCards.isNotEmpty())
+                )
+                    shelfCards.getOrNull(focus.shelfIndex)
+                else null
+            return when (card) {
+                is ShelfCard.Content -> card.item
+                is ShelfCard.Recommended -> null
+                else -> restItem()
+            }
+        }
 
     // ---- data -------------------------------------------------------------------------------
 
@@ -245,6 +438,31 @@ class HomeState(
         clampFocus()
     }
 
+    /** Reads the key, checks it with TMDB (at most once per 12 h) and loads the trending row. */
+    suspend fun reloadTmdb() {
+        if (safeMode) return
+        if (Secrets.tmdbKey() == null) {
+            tmdbState = KeyState.NONE
+            trending = emptyList()
+            enrichments = emptyMap()
+            return
+        }
+        tmdbState = null
+        val st = withContext(Dispatchers.IO) { tmdb.validateCached() }
+        tmdbState = st
+        if (st == KeyState.INVALID) {
+            trending = emptyList()
+            return
+        }
+        trending =
+            try {
+                withContext(Dispatchers.IO) { tmdb.trending() }
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        clampFocus()
+    }
+
     fun scheduleReload() {
         reloadJob?.cancel()
         reloadJob = scope.launch {
@@ -270,7 +488,7 @@ class HomeState(
      * pause so fast scrolls stay cheap.
      */
     private fun syncShelf(immediate: Boolean = false) {
-        val key = (focusedTile as? Tile.App)?.app?.pkg ?: SETTINGS_KEY
+        val key = (focusedTile as? Tile.App)?.app?.pkg ?: return
         if (nav.row(focus.index) != 0 || key == shelfPkg) return
         shelfJob?.cancel()
         if (immediate || shelfPkg == null) {
@@ -278,13 +496,15 @@ class HomeState(
             return
         }
         shelfJob = scope.launch {
-            delay(Tokens.Motion.fast.toLong())
+            delay(Tokens.Motion.normal.toLong())
             shelfPkg = key
         }
     }
 
     fun goHome() {
         screen = Screen.HOME
+        panelOpen = false
+        keyEditing = false
         if (editing) cancelEdit()
         focus = FocusState()
         syncShelf(immediate = true)
@@ -298,6 +518,7 @@ class HomeState(
     fun onKey(e: KeyEvent): Boolean {
         val down = e.action == KeyEvent.ACTION_DOWN
         val first = down && e.repeatCount == 0
+        if (keyEditing) return editKey(e, down)
         return when (e.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> dir(Dir.UP, down)
             KeyEvent.KEYCODE_DPAD_DOWN -> dir(Dir.DOWN, down)
@@ -326,9 +547,38 @@ class HomeState(
         }
     }
 
+    /** While the key is typed everything goes to the text field, except BACK and OK. */
+    private fun editKey(e: KeyEvent, down: Boolean): Boolean =
+        when (e.keyCode) {
+            KeyEvent.KEYCODE_BACK -> {
+                if (down && e.repeatCount == 0) stopKeyEntry()
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (!down) submitKey()
+                true
+            }
+            else -> false
+        }
+
+    private fun stopKeyEntry() {
+        keyDraft = ""
+        keyEditing = false
+    }
+
+    /** Stores the typed key; an empty entry removes the stored one. */
+    fun submitKey() {
+        val k = keyDraft
+        stopKeyEntry()
+        Secrets.setTmdbKey(k)
+    }
+
     private fun dir(d: Dir, down: Boolean): Boolean {
         if (!down) return true
         when {
+            panelOpen -> movePanel(d)
             screen == Screen.SETTINGS -> moveSettings(d)
             editing -> moveInEdit(d)
             else -> {
@@ -338,6 +588,35 @@ class HomeState(
             }
         }
         return true
+    }
+
+    private fun movePanel(d: Dir) {
+        val last = PanelItem.entries.size - 1
+        when (d) {
+            Dir.UP -> panelIndex = maxOf(panelIndex - 1, 0)
+            // Down past the last entry closes the panel and carries on down.
+            Dir.DOWN ->
+                if (panelIndex < last) panelIndex++
+                else {
+                    panelOpen = false
+                    focus = nav.move(focus, Dir.DOWN, tiles.size, shelfCards.size)
+                }
+            else -> Unit
+        }
+    }
+
+    private fun activatePanel() {
+        when (PanelItem.entries[panelIndex]) {
+            PanelItem.TV_SETTINGS -> {
+                panelOpen = false
+                launcher.openTvSettings()
+            }
+            PanelItem.COUCH_SETTINGS -> {
+                panelOpen = false
+                screen = Screen.SETTINGS
+                settingsIndex = 0
+            }
+        }
     }
 
     private fun moveSettings(d: Dir) {
@@ -367,16 +646,17 @@ class HomeState(
 
     private fun activate() {
         when {
+            panelOpen -> activatePanel()
             screen == Screen.SETTINGS -> activateSettings()
             editing -> confirmEdit()
+            focus.zone == Zone.PILL -> {
+                panelOpen = true
+                panelIndex = 0
+            }
             focus.zone == Zone.SHELF -> activateCard()
             else ->
                 when (val t = focusedTile) {
                     is Tile.App -> launcher.openApp(t.app)
-                    Tile.Settings -> {
-                        screen = Screen.SETTINGS
-                        settingsIndex = 0
-                    }
                     null -> Unit
                 }
         }
@@ -385,6 +665,7 @@ class HomeState(
     private fun activateCard() {
         when (val card = shelfCards.getOrNull(focus.shelfIndex)) {
             is ShelfCard.Content -> launcher.openContent(card.item, allApps.associateBy { it.pkg })
+            is ShelfCard.Recommended -> launcher.openApp(card.rec.app)
             is ShelfCard.Action ->
                 when (card.action) {
                     CardAction.REQUEST_PERMISSION -> requestPermission()
@@ -401,6 +682,10 @@ class HomeState(
                 hidden = hidden - row.app.pkg
                 prefs.hidden = hidden
                 settingsIndex = settingsIndex.coerceIn(0, settingsRows.size - 1)
+            }
+            SettingsRow.TmdbKey -> {
+                keyDraft = ""
+                keyEditing = true
             }
             SettingsRow.SwitchLauncher -> launcher.switchLauncher()
             null -> Unit
@@ -453,7 +738,9 @@ class HomeState(
 
     private fun back() {
         when {
+            panelOpen -> panelOpen = false
             screen == Screen.SETTINGS -> screen = Screen.HOME
+            focus.zone == Zone.PILL -> focus = focus.copy(zone = Zone.GRID)
             editing -> cancelEdit()
             focus.zone == Zone.SHELF -> focus = focus.copy(zone = Zone.GRID)
             !isDefaultFocus() -> goHome()
@@ -463,6 +750,6 @@ class HomeState(
     private companion object {
         const val DEBOUNCE_MS = 2_000L
         const val STALE_MS = 60_000L
-        const val SETTINGS_KEY = "couch:settings"
+        const val LOOKUP_TIMEOUT_MS = 4_000L
     }
 }

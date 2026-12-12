@@ -44,6 +44,31 @@ class TmdbService(
         }
     }
 
+    /**
+     * [validate], remembered for the cache's time to live per key (by fingerprint, never the key):
+     * a started launcher does not call TMDB again within 12 h. Offline answers are not kept.
+     */
+    fun validateCached(): KeyState {
+        val k = key()?.takeIf { it.isNotBlank() } ?: return KeyState.NONE
+        val cacheKey = "valid:" + fingerprint(k)
+        cache.fresh(cacheKey)?.value?.str()?.let { name ->
+            KeyState.entries
+                .firstOrNull { it.name == name }
+                ?.let {
+                    return it
+                }
+        }
+        return validate().also {
+            if (it == KeyState.VALID || it == KeyState.INVALID) cache.write(cacheKey, it.name)
+        }
+    }
+
+    private fun fingerprint(k: String) =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(k.toByteArray())
+            .take(FINGERPRINT_BYTES)
+            .joinToString("") { "%02x".format(it) }
+
     /** The title behind [q], or null (no key, no match, nothing reachable). */
     fun enrich(q: TmdbQuery): Enrichment? {
         val k = key()?.takeIf { it.isNotBlank() } ?: return null
@@ -119,6 +144,7 @@ class TmdbService(
     }
 
     private companion object {
+        const val FINGERPRINT_BYTES = 8
         const val HTTP_OK = 200
         const val HTTP_UNAUTHORIZED = 401
         const val HTTP_FORBIDDEN = 403

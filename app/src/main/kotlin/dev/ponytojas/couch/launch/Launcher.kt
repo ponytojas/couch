@@ -58,6 +58,15 @@ class Launcher(private val context: Context) {
         }
     }
 
+    /** The TV's own settings (the first entry of the pill panel). */
+    fun openTvSettings(): Boolean = guarded {
+        context.startActivity(
+            Intent(android.provider.Settings.ACTION_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        true
+    }
+
     /** Clears our preferred-HOME choice and fires HOME so the system chooser can appear. */
     fun switchLauncher(): Boolean = guarded {
         context.packageManager.clearPackagePreferredActivities(context.packageName)

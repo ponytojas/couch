@@ -29,8 +29,24 @@ object Shade {
     const val TITLE_RY = 440f / 1920f
     const val TITLE_PLATEAU = 0.55f
 
+    /**
+     * Left-side shade of a text-free backdrop (TMDB), in place of the title ellipse: [SIDE_ALPHA]
+     * at the left edge, smoothly clear at [SIDE_REACH] of the width. The title logo or name, the
+     * metadata and the progress bar sit on it.
+     */
+    const val SIDE_ALPHA = 0.8f
+    const val SIDE_REACH = 0.6f
+
     /** Opacity (0..1) of the page background over the pixel (x, y) of a w x h picture. */
-    fun alpha(x: Int, y: Int, w: Int, h: Int, anchorX: Float, anchorY: Float): Float {
+    fun alpha(
+        x: Int,
+        y: Int,
+        w: Int,
+        h: Int,
+        anchorX: Float,
+        anchorY: Float,
+        side: Boolean = false,
+    ): Float {
         val fy = y.toFloat() / h
         val bottom =
             when {
@@ -47,14 +63,18 @@ object Shade {
         val ey = dy / (TITLE_RY * w)
         val d = sqrt(ex * ex + ey * ey)
         val title =
-            when {
-                d >= 1f -> 0f
-                d <= TITLE_PLATEAU -> TITLE_ALPHA
-                else -> {
-                    val t = (d - TITLE_PLATEAU) / (1f - TITLE_PLATEAU)
-                    TITLE_ALPHA * (1f - t * t * (3f - 2f * t))
+            if (side) {
+                val t = (1f - x.toFloat() / (SIDE_REACH * w)).coerceIn(0f, 1f)
+                SIDE_ALPHA * t * t * (3f - 2f * t)
+            } else
+                when {
+                    d >= 1f -> 0f
+                    d <= TITLE_PLATEAU -> TITLE_ALPHA
+                    else -> {
+                        val t = (d - TITLE_PLATEAU) / (1f - TITLE_PLATEAU)
+                        TITLE_ALPHA * (1f - t * t * (3f - 2f * t))
+                    }
                 }
-            }
         return 1f - (1f - bottom) * (1f - title)
     }
 
@@ -62,12 +82,21 @@ object Shade {
      * Shades row [y] of a w x h picture held in [px] (ARGB, one row, starting at index 0), towards
      * the opaque colour [bg]. Anchors are fractions of the width (x and y both).
      */
-    fun row(px: IntArray, y: Int, w: Int, h: Int, bg: Int, anchorX: Float, anchorY: Float) {
+    fun row(
+        px: IntArray,
+        y: Int,
+        w: Int,
+        h: Int,
+        bg: Int,
+        anchorX: Float,
+        anchorY: Float,
+        side: Boolean = false,
+    ) {
         val br = bg shr 16 and 0xFF
         val bgG = bg shr 8 and 0xFF
         val bb = bg and 0xFF
         for (x in 0 until w) {
-            val a = alpha(x, y, w, h, anchorX, anchorY)
+            val a = alpha(x, y, w, h, anchorX, anchorY, side)
             if (a <= 0f) continue
             val c = px[x]
             val keep = 1f - a

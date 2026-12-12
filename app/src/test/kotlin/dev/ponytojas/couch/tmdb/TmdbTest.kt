@@ -390,4 +390,22 @@ class TmdbServiceTest {
         assertEquals(listOf(7), s.trending().map { it.id })
         assertEquals(n, http.calls.size)
     }
+
+    @Test
+    fun validationIsRememberedForTheTtlButOfflineIsNot() {
+        var now = 0L
+        val ok = Fake(mutableMapOf(Tmdb.CONFIGURATION_PATH to HttpResponse(200, "{}")))
+        val s = service(ok, "k") { now }
+        assertEquals(KeyState.VALID, s.validateCached())
+        assertEquals(KeyState.VALID, s.validateCached())
+        assertEquals(1, ok.calls.size)
+        now += TmdbCache.TTL_MS
+        s.validateCached()
+        assertEquals(2, ok.calls.size)
+        val off = Fake().also { it.offline = true }
+        val s2 = service(off, "k")
+        assertEquals(KeyState.OFFLINE, s2.validateCached())
+        s2.validateCached()
+        assertEquals(2, off.calls.size)
+    }
 }

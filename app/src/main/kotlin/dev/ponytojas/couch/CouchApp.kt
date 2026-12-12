@@ -8,10 +8,18 @@ import dev.ponytojas.couch.core.CrashTracker
 import dev.ponytojas.couch.data.Prefs
 import dev.ponytojas.couch.data.Secrets
 import dev.ponytojas.couch.img.ImageLoader
+import dev.ponytojas.couch.tmdb.TmdbCache
+import dev.ponytojas.couch.tmdb.TmdbService
+import dev.ponytojas.couch.tmdb.UrlGet
+import java.io.File
 
 class CouchApp : Application() {
     lateinit var prefs: Prefs
         private set
+
+    val tmdb: TmdbService by lazy {
+        TmdbService(UrlGet, TmdbCache(File(cacheDir, "tmdb"))) { Secrets.tmdbKey() }
+    }
 
     /** True when the previous runs crashed early and this run must stay minimal. */
     var safeMode = false

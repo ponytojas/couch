@@ -13,6 +13,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
+import dev.ponytojas.couch.data.Secrets
 import dev.ponytojas.couch.data.WatchNextSource
 import dev.ponytojas.couch.img.ImageLoader
 import dev.ponytojas.couch.launch.Launcher
@@ -46,6 +47,7 @@ class HomeActivity : ComponentActivity() {
                 context = this,
                 prefs = app.prefs,
                 launcher = Launcher(this),
+                tmdb = app.tmdb,
                 scope = scope,
                 safeMode = app.safeMode,
                 requestPermission = { permission.launch(WatchNextSource.PERMISSION) },
@@ -73,6 +75,10 @@ class HomeActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 androidx.compose.runtime.withFrameNanos {}
                 state.reloadWatchNext()
+            }
+            LaunchedEffect(Secrets.version) {
+                androidx.compose.runtime.withFrameNanos {}
+                state.reloadTmdb()
             }
         }
         if (!app.safeMode) {

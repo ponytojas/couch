@@ -8,8 +8,12 @@ enum class Dir {
 }
 
 enum class Zone {
+    /** The dock (first row, the rest state) and the rows of apps under it. */
     GRID,
+    /** The content row above the dock (Continue Watching, recommendations). */
     SHELF,
+    /** The glass pill top-right (time and avatar). */
+    PILL,
 }
 
 /**
@@ -39,16 +43,28 @@ class FocusNav(private val columns: Int) {
 
     fun move(s: FocusState, dir: Dir, itemCount: Int, shelfCount: Int): FocusState {
         if (itemCount == 0) return s
-        return if (s.zone == Zone.SHELF) moveShelf(s, dir, shelfCount)
-        else moveGrid(s, dir, itemCount, shelfCount)
+        return when (s.zone) {
+            Zone.PILL -> movePill(s, dir, shelfCount)
+            Zone.SHELF -> moveShelf(s, dir, shelfCount)
+            Zone.GRID -> moveGrid(s, dir, itemCount, shelfCount)
+        }
     }
+
+    /**
+     * The content row is out (and the dock one row down) while focus is in it or on the pill above.
+     */
+    fun revealed(s: FocusState, shelfCount: Int) =
+        s.zone == Zone.SHELF || (s.zone == Zone.PILL && shelfCount > 0)
+
+    private fun movePill(s: FocusState, dir: Dir, shelfCount: Int): FocusState =
+        if (dir == Dir.DOWN) s.copy(zone = if (shelfCount > 0) Zone.SHELF else Zone.GRID) else s
 
     private fun moveShelf(s: FocusState, dir: Dir, shelfCount: Int): FocusState =
         when (dir) {
             Dir.LEFT -> s.copy(shelfIndex = maxOf(s.shelfIndex - 1, 0))
             Dir.RIGHT -> s.copy(shelfIndex = minOf(s.shelfIndex + 1, maxOf(shelfCount - 1, 0)))
             Dir.DOWN -> s.copy(zone = Zone.GRID)
-            Dir.UP -> s
+            Dir.UP -> s.copy(zone = Zone.PILL)
         }
 
     private fun moveGrid(s: FocusState, dir: Dir, itemCount: Int, shelfCount: Int): FocusState {
@@ -69,7 +85,7 @@ class FocusNav(private val columns: Int) {
                 when {
                     row > 0 -> changed(s, (row - 1) * columns + s.desiredCol)
                     shelfCount > 0 -> s.copy(zone = Zone.SHELF)
-                    else -> s
+                    else -> s.copy(zone = Zone.PILL)
                 }
         }
     }

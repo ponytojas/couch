@@ -22,6 +22,8 @@ object WatchNextSource {
             W.COLUMN_DURATION_MILLIS,
             W.COLUMN_LAST_PLAYBACK_POSITION_MILLIS,
             W.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS,
+            W.COLUMN_TYPE,
+            W.COLUMN_RELEASE_DATE,
         )
 
     /** Explicit projection, no selection: filtering and sorting happen in memory. */
@@ -43,6 +45,9 @@ object WatchNextSource {
                         durationMs = c.getLong(9),
                         positionMs = c.getLong(10),
                         engagedAt = c.getLong(11),
+                        code = episodeCode(season, episode),
+                        mediaType = if (c.isNull(12)) -1 else c.getInt(12),
+                        year = c.getString(13)?.trim()?.take(4)?.toIntOrNull(),
                     )
             }
         }
@@ -51,13 +56,15 @@ object WatchNextSource {
 
     fun observeUri() = W.CONTENT_URI
 
+    private fun episodeCode(season: String?, episode: String?): String? =
+        when {
+            !season.isNullOrBlank() && !episode.isNullOrBlank() -> "T$season E$episode"
+            !episode.isNullOrBlank() -> "E$episode"
+            else -> null
+        }
+
     private fun episodeLine(season: String?, episode: String?, title: String?): String? {
-        val code =
-            when {
-                !season.isNullOrBlank() && !episode.isNullOrBlank() -> "T$season E$episode"
-                !episode.isNullOrBlank() -> "E$episode"
-                else -> null
-            }
+        val code = episodeCode(season, episode)
         return listOfNotNull(code, title?.takeIf { it.isNotBlank() }).joinToString(" · ").ifEmpty {
             null
         }

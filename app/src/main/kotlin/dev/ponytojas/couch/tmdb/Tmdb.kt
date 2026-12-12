@@ -1,5 +1,6 @@
 package dev.ponytojas.couch.tmdb
 
+import dev.ponytojas.couch.core.WatchNextItem
 import dev.ponytojas.couch.tmdb.Json.arr
 import dev.ponytojas.couch.tmdb.Json.int
 import dev.ponytojas.couch.tmdb.Json.num
@@ -25,6 +26,10 @@ data class SearchHit(
     val originalTitle: String?,
     val year: Int?,
 )
+
+/** The lookup for a Continue Watching item: its title, year when known, series or film. */
+fun queryFor(item: WatchNextItem) =
+    TmdbQuery(item.title.trim(), item.year, if (item.isSeries) MediaType.TV else MediaType.MOVIE)
 
 /** Everything the hero and the recommendation cards need about one title. */
 data class Enrichment(

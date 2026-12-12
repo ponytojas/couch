@@ -1,5 +1,7 @@
 package dev.ponytojas.couch.core
 
+import kotlin.math.roundToInt
+
 data class WatchNextItem(
     val id: Long,
     val pkg: String,
@@ -11,13 +13,54 @@ data class WatchNextItem(
     val durationMs: Long,
     val positionMs: Long,
     val engagedAt: Long,
+    /** "T5 E2" (or "E2") for episodes, else null. */
+    val code: String? = null,
+    /** `TvContract.WatchNextPrograms.COLUMN_TYPE`, -1 when unknown. */
+    val mediaType: Int = -1,
+    val year: Int? = null,
 ) {
+    /** A series (type series, season or episode, or an episode code), else a film. */
+    val isSeries: Boolean
+        get() = mediaType in TYPE_TV_SERIES..TYPE_TV_EPISODE || code != null
+
+    /** "T5 E2 · 56 %": the episode and how far in, whatever is known. */
+    val progressLine: String?
+        get() =
+            listOfNotNull(code, progress?.let { "${(it * 100).roundToInt()} %" })
+                .joinToString(" · ")
+                .ifEmpty { null }
+
     /** 0..1, or null when there is no known progress. */
     val progress: Float?
         get() =
             if (durationMs > 0 && positionMs > 0) {
                 (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
             } else null
+}
+
+private const val TYPE_TV_SERIES = 1
+private const val TYPE_TV_EPISODE = 3
+
+object ContinueWatching {
+    const val LIMIT = 12
+
+    /**
+     * Continue Watching across apps: the items of every package [keep] accepts, most recently
+     * engaged first (id breaks ties), at most [limit].
+     */
+    fun merge(
+        byPkg: Map<String, List<WatchNextItem>>,
+        keep: (String) -> Boolean,
+        limit: Int = LIMIT,
+    ): List<WatchNextItem> =
+        byPkg
+            .filterKeys(keep)
+            .values
+            .flatten()
+            .sortedWith(
+                compareByDescending<WatchNextItem> { it.engagedAt }.thenByDescending { it.id }
+            )
+            .take(limit)
 }
 
 object WatchNextFilter {

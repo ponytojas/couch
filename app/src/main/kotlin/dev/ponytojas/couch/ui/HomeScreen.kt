@@ -1,6 +1,5 @@
 package dev.ponytojas.couch.ui
 
-import android.text.format.DateFormat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -9,12 +8,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,21 +34,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp
-import dev.ponytojas.couch.R
 import dev.ponytojas.couch.core.GridGeometry
 import dev.ponytojas.couch.core.GridScroll
 import dev.ponytojas.couch.core.Zone
@@ -60,16 +50,10 @@ import dev.ponytojas.couch.img.Backdrop
 import dev.ponytojas.couch.img.ImageLoader
 import dev.ponytojas.couch.img.ImageSrc
 import dev.ponytojas.couch.img.rememberImage
-import java.util.Date
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
-private const val MINUTE_MS = 60_000L
 private const val CANVAS_RATIO = 9f / 16f
-private const val GEAR_SIZE = 0.4f
-private const val GEAR_RING = 0.62f
-private const val GEAR_HUB = 0.22f
-private const val GEAR_TEETH = 8
-private const val GEAR_TOOTH = 0.3f
 
 /** Icons darker than this (mean luminance 0..1) get the light rim on focus. */
 private const val DARK_ICON = 0.35f
@@ -120,12 +104,23 @@ fun HomeScreen(state: HomeState) {
                 tween(Tokens.Motion.normal, easing = Tokens.Motion.standardEasing),
                 label = "top",
             )
-        val item = state.heroItem
-        val hero =
-            rememberHero(
-                primary = item?.artUri?.let { ImageSrc.Uri(it) },
-                fallback = (state.shelfTile as? Tile.App)?.app?.component?.let { ImageSrc.App(it) },
+        val spec = state.hero
+        // A moment after the focus rests, look the item up on TMDB (cache first, then network).
+        LaunchedEffect(state.heroItem?.id, state.tmdbState) {
+            val item = state.heroItem
+            if (item != null) {
+                delay(Tokens.Motion.fast.toLong())
+                state.ensureEnriched(item)
+            }
+        }
+        val hero = rememberHero(primary = spec.art, fallback = spec.banner)
+        val reveal by
+            animateFloatAsState(
+                if (state.revealed) 1f else 0f,
+                tween(Tokens.Motion.normal, easing = Tokens.Motion.standardEasing),
+                label = "reveal",
             )
+        val step = s.px(Metrics.dockStep)
 
         Box(Modifier.fillMaxSize()) {
             Background(hero) { topAlpha }
@@ -138,7 +133,7 @@ fun HomeScreen(state: HomeState) {
                     .offset { IntOffset(0, s.px(Tokens.Layout.dockTop).roundToInt()) }
                     .size(s.dp(Metrics.dockW), s.dp(Metrics.dockH))
                     .graphicsLayer {
-                        translationY = -scroll.value
+                        translationY = -scroll.value + reveal * step
                         // Scrolled away from the first row the panel settles back (alpha only, so
                         // its display list is not redrawn).
                         alpha = lerp(DOCK_SCROLLED_ALPHA, 1f, topAlpha)
@@ -148,7 +143,11 @@ fun HomeScreen(state: HomeState) {
                     }
                     .drawBehind { drawDock(s, hero) }
             )
-            Box(Modifier.fillMaxSize().graphicsLayer { translationY = -scroll.value }) {
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
+                    translationY = -scroll.value + reveal * step
+                }
+            ) {
                 Grid(state, shownRows, g) { top ->
                     GridScroll.edgeAlpha(top - scroll.value / unit, g)
                 }
@@ -160,9 +159,9 @@ fun HomeScreen(state: HomeState) {
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
             ) {
-                Shelf(state)
+                Shelf(state, spec) { reveal }
             }
-            Clock(hero)
+            Pill(state, hero)
             if (state.screen == Screen.SETTINGS) SettingsPanel(state)
         }
     }
@@ -174,7 +173,7 @@ fun HomeScreen(state: HomeState) {
  * One art source ready to draw: [full] sharp (the lifted blur for banners), plus the blurred
  * [glass] (shows through the dock and the clock) and [dark] (the scrolled grid) copies.
  */
-private class Art(
+internal class Art(
     val key: String,
     val full: ImageBitmap,
     val glass: ImageBitmap,
@@ -183,7 +182,7 @@ private class Art(
 
 /** Current and previous art with the crossfade between them: at most two are alive. */
 @Stable
-private class Hero(initial: Art?) {
+internal class Hero(initial: Art?) {
     var current by mutableStateOf(initial)
     var previous by mutableStateOf<Art?>(null)
     val mix = Animatable(1f)
@@ -293,7 +292,7 @@ private fun DrawScope.drawDock(s: Scale, hero: Hero) {
  * space (the glass element's origin is at [x], [y] on screen), so it is in register with the art
  * around the element; the element's own clip cuts it out.
  */
-private fun DrawScope.drawGlassBacking(art: Art?, s: Scale, x: Float, y: Float) {
+internal fun DrawScope.drawGlassBacking(art: Art?, s: Scale, x: Float, y: Float) {
     art ?: return
     val w = s.px(Tokens.Layout.maxWidth).roundToInt()
     drawImage(
@@ -320,7 +319,7 @@ private fun Grid(
     state.tiles.forEachIndexed { i, tile ->
         val r = i / cols
         if (r in rows) {
-            val id = (tile as? Tile.App)?.app?.pkg ?: "settings"
+            val id = (tile as Tile.App).app.pkg
             val rowTop = g.gridTop + r * g.pitch
             key(id) {
                 GridTile(
@@ -359,16 +358,15 @@ private fun GridTile(
     val wobble = if (moving) wobble() else null
     val radius = s.px(Tokens.Radius.md)
     val shape = RoundedCornerShape(s.dp(Tokens.Radius.md))
-    val src = (tile as? Tile.App)?.app?.component?.let { ImageSrc.App(it) }
-    val bmp = src?.let {
+    val src = (tile as Tile.App).app.component.let { ImageSrc.App(it) }
+    val bmp =
         rememberImage(
-            it,
+            src,
             s.pxInt(w * Tokens.Motion.focusScale),
             s.pxInt(h * Tokens.Motion.focusScale),
         )
-    }
     // Dark icons get the light rim on focus so their edge reads; light ones do not need it.
-    val dark = (src?.let { Backdrop.luminance(it) } ?: 0f) < DARK_ICON
+    val dark = (Backdrop.luminance(src) ?: 0f) < DARK_ICON
     Box(
         Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }
             .size(s.dp(w), s.dp(h))
@@ -386,15 +384,10 @@ private fun GridTile(
             drawFocusSheen(p.value)
             if (dark) drawIconRim(p.value, s, radius)
         }
-        if (tile == Tile.Settings) Gear()
     }
     // Only rows 2 and below name the focused icon; the first row is named by the shelf title.
     if (focused && named) {
-        val label =
-            when (tile) {
-                is Tile.App -> tile.app.label
-                Tile.Settings -> stringResource(R.string.settings_label)
-            }
+        val label = (tile as Tile.App).app.label
         val a = remember { Animatable(0f) }
         LaunchedEffect(Unit) {
             a.animateTo(1f, tween(Tokens.Motion.fast, easing = Tokens.Motion.standardEasing))
@@ -433,71 +426,3 @@ private fun wobble(): State<Float> {
             label = "wobble",
         )
 }
-
-/** The Settings tile: one gear glyph, its name only appears in the focus label. */
-@Composable
-private fun Gear() {
-    val s = LocalScale.current
-    val color = Tokens.Palette.textMuted
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(s.dp(Metrics.appH * GEAR_SIZE))) {
-            val r = size.minDimension / 2f
-            val c = center
-            drawCircle(color, radius = r * GEAR_RING, style = Stroke(width = r * GEAR_HUB))
-            repeat(GEAR_TEETH) { i ->
-                rotate(i * (360f / GEAR_TEETH), c) {
-                    drawLine(
-                        color,
-                        Offset(c.x, c.y - r * GEAR_RING),
-                        Offset(c.x, c.y - r),
-                        strokeWidth = r * GEAR_TOOTH,
-                        cap = StrokeCap.Butt,
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * The clock: a glass pill top-right (the art blurred under the glass token, full radius, hairline
- * rim), its right edge on the dock's, its text on the safe keyline.
- */
-@Composable
-private fun Clock(hero: Hero) {
-    val s = LocalScale.current
-    val context = LocalContext.current
-    var now by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        val format = DateFormat.getTimeFormat(context)
-        while (true) {
-            now = format.format(Date())
-            kotlinx.coroutines.delay(MINUTE_MS - System.currentTimeMillis() % MINUTE_MS)
-        }
-    }
-    val pill = RoundedCornerShape(s.dp(Tokens.Radius.full))
-    var at by remember { mutableStateOf(Offset.Zero) }
-    Box(
-        Modifier.fillMaxSize()
-            .padding(end = s.dp(Tokens.Layout.dockInsetX), top = s.dp(Tokens.Layout.safeY)),
-        contentAlignment = Alignment.TopEnd,
-    ) {
-        Box(
-            Modifier.height(s.dp(CLOCK_HEIGHT))
-                .onGloballyPositioned { at = it.positionInRoot() }
-                .clip(pill)
-                .drawBehind {
-                    drawGlassBacking(hero.current, s, at.x, at.y)
-                    drawRect(Tokens.Palette.glass)
-                }
-                .border(s.dp(Tokens.Border.thin), Tokens.Palette.glassEdge, pill)
-                .padding(horizontal = s.dp(Tokens.Layout.dockPad)),
-            contentAlignment = Alignment.Center,
-        ) {
-            CText(now, Tokens.Type.sm, Tokens.Palette.text, weight = Tokens.Type.weight_medium)
-        }
-    }
-}
-
-/** space.12 + space.3 = 60 px: the reference pill is about 58. */
-private val CLOCK_HEIGHT = Tokens.Space.s12 + Tokens.Space.s3

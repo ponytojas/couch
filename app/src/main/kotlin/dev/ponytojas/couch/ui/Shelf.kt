@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -33,6 +34,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
@@ -40,9 +43,11 @@ import androidx.compose.ui.unit.IntSize
 import dev.ponytojas.couch.R
 import dev.ponytojas.couch.core.Zone
 import dev.ponytojas.couch.gen.Tokens
+import dev.ponytojas.couch.img.ImageLoader
 import dev.ponytojas.couch.img.ImageSrc
 import dev.ponytojas.couch.img.rememberImage
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 private const val SCRIM_START = 0.7f
 /** Cards across the width from the keyline (the next one peeks in at the edge). */
@@ -54,31 +59,22 @@ private const val STAGGER_FRAMES = 3
 private const val TITLE_WIDTH = 1100f
 private const val TITLE_LINES = 2
 
-/** What heads the screen: the item's title and one metadata line, or the edit-mode header. */
-private data class Heading(val title: String, val meta: String?, val edit: Boolean = false)
-
 /**
- * The Top Shelf: the title block top-left and the Continue Watching cards just above the dock. The
- * full-bleed art behind them is drawn by the home screen.
+ * What heads the screen: the hero (logo or title, metadata, progress), or the edit-mode header. The
+ * full-bleed art behind it is drawn by the home screen.
  */
 @Composable
-fun Shelf(state: HomeState) {
-    val tile = state.shelfTile
-    val item = state.heroItem
-    val settings = stringResource(R.string.settings_label)
-    val settingsSub = stringResource(R.string.shelf_empty_settings)
+fun Shelf(state: HomeState, spec: HeroSpec, reveal: () -> Float) {
     val safe = stringResource(R.string.safe_mode_title)
     val safeSub = stringResource(R.string.safe_mode_sub)
-    val edit = stringResource(R.string.edit_title)
-    val heading =
-        when {
-            state.editing -> Heading(edit, null, edit = true)
-            state.safeMode -> Heading(safe, safeSub)
-            item != null -> Heading(item.title, item.episodeLine)
-            tile is Tile.App -> Heading(tile.app.label, null)
-            else -> Heading(settings, settingsSub)
-        }
     val s = LocalScale.current
+    // The heading follows the hero; the edit header and the safe-mode title replace it.
+    val head =
+        when {
+            state.editing -> null
+            state.safeMode -> HeroSpec(safe, safeSub)
+            else -> spec
+        }
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier.offset {
@@ -92,7 +88,7 @@ fun Shelf(state: HomeState) {
             // A new heading fades in (alpha only); the old one is replaced at once. A real
             // crossfade would keep two text blocks and an offscreen layer alive per key press.
             val fade = remember { Animatable(1f) }
-            LaunchedEffect(heading) {
+            LaunchedEffect(head, state.editing) {
                 fade.snapTo(0f)
                 fade.animateTo(
                     1f,
@@ -105,35 +101,103 @@ fun Shelf(state: HomeState) {
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
             ) {
-                if (heading.edit) EditHeader() else TitleBlock(heading)
+                if (state.editing) EditHeader()
+                else if (head != null && !head.waiting) TitleBlock(head)
             }
         }
-        if (!state.editing) {
-            val cards = state.cardsFor(tile)
-            if (cards.isNotEmpty()) key(state.shelfPkg) { Cards(state, cards) }
-        }
+        if (!state.editing) Row(state, reveal)
     }
 }
 
 /**
- * The item's title (2xl bold) and one metadata line (sm); no box, the art's gradient carries it.
+ * The hero's heading: the title logo (aspect kept, left-aligned in its box) or, without one, the
+ * name in 2xl bold; one metadata line (sm); for something being watched, "T5 E2 · 56 %" and a thin
+ * progress bar. No box: the art's pre-painted shade carries it.
  */
 @Composable
-private fun TitleBlock(h: Heading) {
+private fun TitleBlock(h: HeroSpec) {
     val s = LocalScale.current
+    val logo = rememberLogo(h.logo)
     Column {
-        CText(
-            h.title,
-            Tokens.Type.x2xl,
-            Tokens.Palette.text,
-            weight = Tokens.Type.weight_bold,
-            maxLines = TITLE_LINES,
-            display = true,
-        )
+        if (logo.bmp != null) {
+            Logo(logo.bmp)
+        } else if (logo.failed) {
+            h.title?.let {
+                CText(
+                    it,
+                    Tokens.Type.x2xl,
+                    Tokens.Palette.text,
+                    weight = Tokens.Type.weight_bold,
+                    maxLines = TITLE_LINES,
+                    display = true,
+                )
+            }
+        }
         h.meta?.let {
             Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
             CText(it, Tokens.Type.sm, Tokens.Palette.text)
         }
+        h.line?.let {
+            Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
+            CText(it, Tokens.Type.sm, Tokens.Palette.text)
+        }
+        h.progress?.let {
+            Spacer(Modifier.height(s.dp(Tokens.Space.s3)))
+            ProgressBar(it)
+        }
+    }
+}
+
+private class LogoState(val bmp: ImageBitmap?, val failed: Boolean)
+
+/** The logo once loaded; the name shows when there is none or it failed, nothing while loading. */
+@Composable
+private fun rememberLogo(src: ImageSrc.Uri?): LogoState {
+    val s = LocalScale.current
+    val w = s.pxInt(Tokens.Layout.heroLogo.w)
+    val h = s.pxInt(Tokens.Layout.heroLogo.h)
+    if (src == null) return LogoState(null, true)
+    var state by
+        remember(src) {
+            mutableStateOf(LogoState(ImageLoader.peek(src, w, h)?.asImageBitmap(), false))
+        }
+    LaunchedEffect(src) {
+        if (state.bmp == null) {
+            val bmp = ImageLoader.load(src, w, h)?.asImageBitmap()
+            state = LogoState(bmp, bmp == null)
+        }
+    }
+    return state
+}
+
+/** Fits the logo into the `layout.heroLogo` box, left-aligned, aspect kept. */
+@Composable
+private fun Logo(bmp: ImageBitmap) {
+    val s = LocalScale.current
+    val box = Tokens.Layout.heroLogo
+    val boxW = s.px(box.w)
+    val boxH = s.px(box.h)
+    val k = minOf(boxW / bmp.width, boxH / bmp.height)
+    Canvas(Modifier.size(s.dp(box.w), s.dp(box.h))) {
+        drawImage(
+            bmp,
+            dstSize = IntSize((bmp.width * k).roundToInt(), (bmp.height * k).roundToInt()),
+        )
+    }
+}
+
+/** A thin track with the accent fill: the one place the accent marks progress on the hero. */
+@Composable
+private fun ProgressBar(progress: Float) {
+    val s = LocalScale.current
+    Canvas(Modifier.size(s.dp(Tokens.Layout.tileApp.w), s.dp(Tokens.Layout.progressHeight))) {
+        val round = CornerRadius(size.height / 2f)
+        drawRoundRect(Tokens.Palette.border, size = size, cornerRadius = round)
+        drawRoundRect(
+            Tokens.Palette.accent,
+            size = Size(size.width * progress, size.height),
+            cornerRadius = round,
+        )
     }
 }
 
@@ -168,6 +232,35 @@ private fun Hint(key: String, action: String) {
     }
 }
 
+/**
+ * The content row: composed only while it is out (or sliding), rising with the dock's step and
+ * fading in (transform and alpha only).
+ */
+@Composable
+private fun Row(state: HomeState, reveal: () -> Float) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(state.revealed) {
+        if (state.revealed) shown = true
+        else {
+            delay(Tokens.Motion.normal.toLong())
+            shown = false
+        }
+    }
+    if (!shown) return
+    val s = LocalScale.current
+    val step = s.px(Metrics.dockStep)
+    Box(
+        Modifier.fillMaxSize().graphicsLayer {
+            val r = reveal()
+            translationY = (1f - r) * step
+            alpha = r
+            compositingStrategy = CompositingStrategy.ModulateAlpha
+        }
+    ) {
+        Cards(state, state.shelfCards)
+    }
+}
+
 @Composable
 private fun Cards(state: HomeState, cards: List<ShelfCard>) {
     val s = LocalScale.current
@@ -175,10 +268,12 @@ private fun Cards(state: HomeState, cards: List<ShelfCard>) {
     val top = s.px(Metrics.cardTop)
     val stride = s.px(Metrics.cardW + Tokens.Layout.tileGap)
     val idx = state.focus.shelfIndex
-    val art = (state.shelfTile as? Tile.App)?.app?.component?.let { ImageSrc.App(it) }
-    val scrollX = remember { Animatable(0f) }
-    // The cards appear one frame-burst apart instead of all in the frame the shelf changes, so a
-    // key press that lands on a busy shelf never composes and decodes five cards at once.
+    val art = state.dockApp?.component?.let { ImageSrc.App(it) }
+    val first = maxOf(idx - KEEP_LEFT, 0)
+    val target = first * stride
+    val scrollX = remember { Animatable(target) }
+    // The cards appear one frame-burst apart instead of all in the frame the row appears, so a
+    // key press never composes and decodes five cards at once.
     var composed by remember { mutableIntStateOf(1) }
     LaunchedEffect(Unit) {
         while (composed < VISIBLE_CARDS + 1) {
@@ -186,8 +281,6 @@ private fun Cards(state: HomeState, cards: List<ShelfCard>) {
             composed++
         }
     }
-    val first = maxOf(idx - KEEP_LEFT, 0)
-    val target = first * stride
     LaunchedEffect(target) {
         scrollX.animateTo(
             target,
@@ -200,7 +293,8 @@ private fun Cards(state: HomeState, cards: List<ShelfCard>) {
             if (i in (first - 1)..(first + VISIBLE_CARDS) && (i - first) < composed) {
                 val id =
                     when (card) {
-                        is ShelfCard.Content -> card.item.id.toString()
+                        is ShelfCard.Content -> "wn${card.item.id}"
+                        is ShelfCard.Recommended -> "rec${card.rec.e.type}${card.rec.e.id}"
                         is ShelfCard.Action -> card.action.name
                     }
                 key(id) {
@@ -242,6 +336,7 @@ private fun ShelfCardView(
     ) {
         when (card) {
             is ShelfCard.Content -> ContentCard(card, w, h)
+            is ShelfCard.Recommended -> RecommendedCard(card, w, h)
             is ShelfCard.Action -> ActionCard(card, art, w, h, focused)
         }
     }
@@ -287,6 +382,20 @@ private fun ContentCard(card: ShelfCard.Content, w: Float, h: Float) {
                 Size(trackW * progress, bar),
                 round,
             )
+        }
+    }
+}
+
+/** A trending title: its text-free backdrop (w780), nothing else; the hero names it. */
+@Composable
+private fun RecommendedCard(card: ShelfCard.Recommended, w: Float, h: Float) {
+    val s = LocalScale.current
+    val src = card.rec.e.backdrop?.let { ImageSrc.Uri(dev.ponytojas.couch.tmdb.Tmdb.cardUrl(it)) }
+    val art = rememberImage(src, s.pxInt(w), s.pxInt(h))
+    Canvas(Modifier.fillMaxSize()) {
+        drawRect(Tokens.Palette.surfaceRaised)
+        art?.let {
+            drawImage(it, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
         }
     }
 }

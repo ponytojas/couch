@@ -43,9 +43,45 @@ class FocusNavTest {
     }
 
     @Test
-    fun upFromFirstRowEntersShelfOnlyWhenItHasCards() {
+    fun upFromFirstRowEntersShelfOrGoesStraightToThePill() {
         assertEquals(Zone.SHELF, move(FocusState(), Dir.UP).zone)
-        assertEquals(Zone.GRID, move(FocusState(), Dir.UP, shelf = 0).zone)
+        assertEquals(Zone.PILL, move(FocusState(), Dir.UP, shelf = 0).zone)
+    }
+
+    @Test
+    fun dockThenRowThenPillAndBack() {
+        var s = move(FocusState(index = 3, desiredCol = 3), Dir.UP)
+        assertEquals(Zone.SHELF, s.zone)
+        s = move(s, Dir.UP)
+        assertEquals(Zone.PILL, s.zone)
+        // the pill goes nowhere sideways or further up
+        assertEquals(s, move(s, Dir.LEFT, Dir.RIGHT, Dir.UP))
+        s = move(s, Dir.DOWN)
+        assertEquals(Zone.SHELF, s.zone)
+        s = move(s, Dir.DOWN)
+        assertEquals(Zone.GRID, s.zone)
+        assertEquals(3, s.index)
+    }
+
+    @Test
+    fun pillWithoutRowReturnsToDock() {
+        val s = move(FocusState(), Dir.UP, Dir.DOWN, shelf = 0)
+        assertEquals(Zone.GRID, s.zone)
+    }
+
+    @Test
+    fun rowIsRevealedInRowAndOnPillOnlyWhenThereIsARow() {
+        assertEquals(false, nav.revealed(FocusState(), 3))
+        assertEquals(true, nav.revealed(FocusState(zone = Zone.SHELF), 3))
+        assertEquals(true, nav.revealed(FocusState(zone = Zone.PILL), 3))
+        assertEquals(false, nav.revealed(FocusState(zone = Zone.PILL), 0))
+    }
+
+    @Test
+    fun upFromRowTwoOfTheGridDoesNotRevealTheRow() {
+        val s = move(FocusState(index = 7, desiredCol = 2), Dir.UP)
+        assertEquals(Zone.GRID, s.zone)
+        assertEquals(2, s.index)
     }
 
     @Test
