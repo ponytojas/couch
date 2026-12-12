@@ -2,13 +2,17 @@ package dev.ponytojas.couch.ui
 
 import android.text.format.DateFormat
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -37,6 +43,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -70,7 +78,8 @@ private fun geometry() =
     GridGeometry(
         gridTop = Metrics.gridTop,
         tileH = Metrics.appH,
-        rowGap = Tokens.Layout.rowGap,
+        // Space.20 (not layout.rowGap 72): puts the row-2 peek at y 1052 as in the reference.
+        rowGap = Tokens.Space.s20,
         safeTop = Tokens.Layout.safeY,
         safeBottom = Tokens.Layout.maxWidth * CANVAS_RATIO - Tokens.Layout.safeY,
         screenBottom = Tokens.Layout.maxWidth * CANVAS_RATIO,
@@ -153,7 +162,7 @@ fun HomeScreen(state: HomeState) {
             ) {
                 Shelf(state)
             }
-            Clock()
+            Clock(hero)
             if (state.screen == Screen.SETTINGS) SettingsPanel(state)
         }
     }
@@ -162,12 +171,13 @@ fun HomeScreen(state: HomeState) {
 // ---- full-bleed art ---------------------------------------------------------------------------
 
 /**
- * One art source ready to draw: [full] sharp (or the light blur for banners), plus blurred copies.
+ * One art source ready to draw: [full] sharp (the lifted blur for banners), plus the blurred
+ * [glass] (shows through the dock and the clock) and [dark] (the scrolled grid) copies.
  */
 private class Art(
     val key: String,
     val full: ImageBitmap,
-    val frost: ImageBitmap,
+    val glass: ImageBitmap,
     val dark: ImageBitmap,
 )
 
@@ -196,21 +206,25 @@ private fun artOf(key: String, full: android.graphics.Bitmap, e: Backdrop.Entry?
     Art(
         key,
         full.asImageBitmap(),
-        (e?.frost ?: full).asImageBitmap(),
+        (e?.glass ?: full).asImageBitmap(),
         (e?.dark ?: full).asImageBitmap(),
     )
+
+/** An app's banner as art: its lifted, less blurred copy is the picture. */
+private fun bannerOf(key: String, e: Backdrop.Entry) =
+    Art(key, (e.frost ?: e.dark).asImageBitmap(), e.glass.asImageBitmap(), e.dark.asImageBitmap())
 
 private fun peekArt(src: ImageSrc?): Art? =
     when (src) {
         is ImageSrc.Uri -> ImageLoader.peekHero(src)?.let { artOf(src.key, it, Backdrop.peek(src)) }
-        is ImageSrc.App -> Backdrop.peek(src)?.let { artOf(src.key, it.frost, it) }
+        is ImageSrc.App -> Backdrop.peek(src)?.let { bannerOf(src.key, it) }
         null -> null
     }
 
 private suspend fun loadArt(src: ImageSrc?): Art? =
     when (src) {
         is ImageSrc.Uri -> ImageLoader.loadHero(src)?.let { artOf(src.key, it, Backdrop.peek(src)) }
-        is ImageSrc.App -> Backdrop.get(src)?.let { artOf(src.key, it.frost, it) }
+        is ImageSrc.App -> Backdrop.get(src)?.let { bannerOf(src.key, it) }
         null -> null
     }
 
@@ -232,10 +246,15 @@ private fun rememberHero(primary: ImageSrc?, fallback: ImageSrc?): Hero {
 private fun Background(hero: Hero, topAlpha: () -> Float) {
     Canvas(Modifier.fillMaxSize()) {
         val dst = IntSize(size.width.roundToInt(), size.height.roundToInt())
+        val blurred = 1f - topAlpha()
+        // Scrolled away from the first row: only the blurred copy shows (one draw, not three).
+        if (blurred >= 1f) {
+            hero.current?.let { drawImage(it.dark, dstSize = dst) }
+            return@Canvas
+        }
         if (hero.previous == null) drawRect(Tokens.Palette.bg)
         hero.previous?.let { drawImage(it.full, dstSize = dst) }
         hero.current?.let { drawImage(it.full, dstSize = dst, alpha = hero.mix.value) }
-        val blurred = 1f - topAlpha()
         if (blurred > 0f) hero.current?.let { drawImage(it.dark, dstSize = dst, alpha = blurred) }
     }
 }
@@ -243,28 +262,18 @@ private fun Background(hero: Hero, topAlpha: () -> Float) {
 /**
  * The dock: one rounded glass slab behind the first row. Glass = a pre-blurred tiny copy of the art
  * (drawn in screen space, so it is in register while the focus is in the first row) under the glass
- * token, and a hairline rim that is brightest on the top edge. No live blur, no offscreen layer.
+ * token, so the art glows through, and a hairline rim that is brightest on the top edge. No live
+ * blur, no offscreen layer.
  */
 private fun DrawScope.drawDock(s: Scale, hero: Hero) {
     val r = s.px(Tokens.Radius.xl)
     val rim = s.px(Tokens.Border.thin)
-    // The frost is the whole-screen blurred art drawn in screen space (the panel's origin is
-    // shifted back), so it is in register with the art around the panel; the layer clips it.
-    hero.current?.let {
-        drawImage(
-            it.frost,
-            dstOffset =
-                IntOffset(
-                    -s.px(Tokens.Layout.dockInsetX).roundToInt(),
-                    -s.px(Tokens.Layout.dockTop).roundToInt(),
-                ),
-            dstSize =
-                IntSize(
-                    (size.width + 2 * s.px(Tokens.Layout.dockInsetX)).roundToInt(),
-                    (size.width + 2 * s.px(Tokens.Layout.dockInsetX)).roundToInt() * 9 / 16,
-                ),
-        )
-    }
+    drawGlassBacking(
+        hero.current,
+        s,
+        s.px(Tokens.Layout.dockInsetX),
+        s.px(Tokens.Layout.dockTop),
+    )
     drawRect(Tokens.Palette.glass)
     val edge = Tokens.Palette.glassEdge
     drawRoundRect(
@@ -276,6 +285,21 @@ private fun DrawScope.drawDock(s: Scale, hero: Hero) {
         size = Size(size.width - rim, size.height - rim),
         cornerRadius = CornerRadius(r - rim / 2f),
         style = Stroke(rim),
+    )
+}
+
+/**
+ * The blurred copy of the art that shows through glass: the whole-screen bitmap drawn in screen
+ * space (the glass element's origin is at [x], [y] on screen), so it is in register with the art
+ * around the element; the element's own clip cuts it out.
+ */
+private fun DrawScope.drawGlassBacking(art: Art?, s: Scale, x: Float, y: Float) {
+    art ?: return
+    val w = s.px(Tokens.Layout.maxWidth).roundToInt()
+    drawImage(
+        art.glass,
+        dstOffset = IntOffset(-x.roundToInt(), -y.roundToInt()),
+        dstSize = IntSize(w, w * 9 / 16),
     )
 }
 
@@ -308,6 +332,8 @@ private fun Grid(
                     y = s.px(rowTop),
                     focused = state.focus.zone == Zone.GRID && state.focus.index == i,
                     named = r > 0,
+                    moving =
+                        state.editing && state.focus.zone == Zone.GRID && state.focus.index == i,
                     fade = { edge(rowTop) },
                 )
             }
@@ -322,12 +348,15 @@ private fun GridTile(
     y: Float,
     focused: Boolean,
     named: Boolean,
+    moving: Boolean,
     fade: () -> Float,
 ) {
     val s = LocalScale.current
     val w = Metrics.appW
     val h = Metrics.appH
     val p = focusProgress(focused)
+    // The tile being moved in edit mode wobbles a little, so it never looks like plain focus.
+    val wobble = if (moving) wobble() else null
     val radius = s.px(Tokens.Radius.md)
     val shape = RoundedCornerShape(s.dp(Tokens.Radius.md))
     val src = (tile as? Tile.App)?.app?.component?.let { ImageSrc.App(it) }
@@ -343,7 +372,7 @@ private fun GridTile(
     Box(
         Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }
             .size(s.dp(w), s.dp(h))
-            .lift(p, s, shape, fade = fade)
+            .lift(p, s, shape, fade = fade, tilt = { wobble?.value ?: 0f })
     ) {
         // Full colour at rest and in focus: only size, shadow and sheen change.
         Canvas(Modifier.fillMaxSize()) {
@@ -355,7 +384,7 @@ private fun GridTile(
                 )
             }
             drawFocusSheen(p.value)
-            if (dark) drawFocusRim(p.value, s, radius)
+            if (dark) drawIconRim(p.value, s, radius)
         }
         if (tile == Tile.Settings) Gear()
     }
@@ -386,6 +415,25 @@ private fun GridTile(
     }
 }
 
+/**
+ * Rotation (degrees) of the tile being moved: swings between -focusTiltDeg/2 and +focusTiltDeg/2,
+ * one way in `motion.duration.expressive`, so a full loop takes twice that.
+ */
+@Composable
+private fun wobble(): State<Float> {
+    val half = Tokens.Motion.focusTiltDeg / 2f
+    return rememberInfiniteTransition(label = "wobble")
+        .animateFloat(
+            -half,
+            half,
+            infiniteRepeatable(
+                tween(Tokens.Motion.expressive, easing = Tokens.Motion.standardEasing),
+                RepeatMode.Reverse,
+            ),
+            label = "wobble",
+        )
+}
+
 /** The Settings tile: one gear glyph, its name only appears in the focus label. */
 @Composable
 private fun Gear() {
@@ -411,9 +459,12 @@ private fun Gear() {
     }
 }
 
-/** The clock: a small glass pill top-right (glass token, full radius, hairline rim). */
+/**
+ * The clock: a glass pill top-right (the art blurred under the glass token, full radius, hairline
+ * rim), its right edge on the dock's, its text on the safe keyline.
+ */
 @Composable
-private fun Clock() {
+private fun Clock(hero: Hero) {
     val s = LocalScale.current
     val context = LocalContext.current
     var now by remember { mutableStateOf("") }
@@ -425,17 +476,28 @@ private fun Clock() {
         }
     }
     val pill = RoundedCornerShape(s.dp(Tokens.Radius.full))
+    var at by remember { mutableStateOf(Offset.Zero) }
     Box(
         Modifier.fillMaxSize()
-            .padding(end = s.dp(Tokens.Layout.safeX), top = s.dp(Tokens.Layout.safeY)),
+            .padding(end = s.dp(Tokens.Layout.dockInsetX), top = s.dp(Tokens.Layout.safeY)),
         contentAlignment = Alignment.TopEnd,
     ) {
         Box(
-            Modifier.background(Tokens.Palette.glass, pill)
+            Modifier.height(s.dp(CLOCK_HEIGHT))
+                .onGloballyPositioned { at = it.positionInRoot() }
+                .clip(pill)
+                .drawBehind {
+                    drawGlassBacking(hero.current, s, at.x, at.y)
+                    drawRect(Tokens.Palette.glass)
+                }
                 .border(s.dp(Tokens.Border.thin), Tokens.Palette.glassEdge, pill)
-                .padding(horizontal = s.dp(Tokens.Space.s6), vertical = s.dp(Tokens.Space.s2))
+                .padding(horizontal = s.dp(Tokens.Layout.dockPad)),
+            contentAlignment = Alignment.Center,
         ) {
             CText(now, Tokens.Type.sm, Tokens.Palette.text, weight = Tokens.Type.weight_medium)
         }
     }
 }
+
+/** space.12 + space.3 = 60 px: the reference pill is about 58. */
+private val CLOCK_HEIGHT = Tokens.Space.s12 + Tokens.Space.s3

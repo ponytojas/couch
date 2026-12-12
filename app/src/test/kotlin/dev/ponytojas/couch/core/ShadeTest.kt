@@ -24,9 +24,16 @@ class ShadeTest {
     @Test
     fun titleCornerIsDarkestAtTheAnchorAndFadesOut() {
         val at = Shade.alpha(94, 50, 1920, 1080, ax, ay)
-        val far = Shade.alpha(1200, 50, 1920, 1080, ax, ay)
+        val far = Shade.alpha(1500, 50, 1920, 1080, ax, ay)
         assertEquals(Shade.TITLE_ALPHA, at, 0.01f)
         assertEquals(0f, far, 0.001f)
+    }
+
+    @Test
+    fun titleBlockAndTheSpaceAroundItStayDark() {
+        // End of a long title line and its second line plus space.16 below.
+        assertTrue(Shade.alpha(900, 50, 1920, 1080, ax, ay) > 0.9f * Shade.TITLE_ALPHA)
+        assertEquals(Shade.TITLE_ALPHA, Shade.alpha(400, 250, 1920, 1080, ax, ay), 0.001f)
     }
 
     @Test

@@ -135,7 +135,7 @@ object ImageLoader {
         }
         return withContext(dispatcher) {
             try {
-                val file = File(diskDir, hash("hero2:" + memKey(src, HERO_W, HERO_H)))
+                val file = File(diskDir, hash("hero3:" + memKey(src, HERO_W, HERO_H)))
                 var soft: Bitmap? = null
                 if (file.exists()) {
                     soft = BitmapFactory.decodeFile(file.path, heroOptions(1))
@@ -145,10 +145,13 @@ object ImageLoader {
                 if (soft == null) {
                     val bytes = fetch(src.uri) ?: return@withContext null
                     currentCoroutineContext().ensureActive()
-                    soft = decodeHero(bytes)?.also { shadeHero(it) } ?: return@withContext null
+                    soft = decodeHero(bytes) ?: return@withContext null
                     writeDisk(file, soft)
                 }
-                Backdrop.offer(src, soft, shaded = true)
+                // The disk copy is unshaded: the blurred copies come from the plain art, the
+                // legibility shade is baked in afterwards, only into the bitmap that is drawn.
+                Backdrop.offer(src, soft)
+                shadeHero(soft)
                 val out = toHardware(soft)
                 heroes.put(src.key, out)
                 out
@@ -175,6 +178,7 @@ object ImageLoader {
         BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.RGB_565
+            inMutable = true
         }
 
     private fun decodeHero(bytes: ByteArray): Bitmap? {

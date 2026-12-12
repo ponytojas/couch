@@ -53,4 +53,19 @@ class BoxBlurTest {
             assertTrue("channel $max over 2 * cap", max <= (2 * cap * 255).toInt() + 1)
         }
     }
+
+    @Test
+    fun boostedChromaLiftsDarkBannersWithoutBlowingOut() {
+        // A dark blue banner pixel: the saturation boost keeps it blue but every channel stays
+        // within [0, 2 * target].
+        val px = intArrayOf(0xFF101830.toInt())
+        BoxBlur.compressLuma(px, 0.20f, 0.92f, chroma = 1.8f)
+        val c = px[0]
+        val r = c shr 16 and 0xFF
+        val g = c shr 8 and 0xFF
+        val b = c and 0xFF
+        assertTrue("blue stays the strongest channel", b > g && g > r)
+        assertTrue("lifted above the source", b > 0x30)
+        assertTrue("not blown out", b < 0xB0)
+    }
 }

@@ -29,6 +29,7 @@ fun focusProgress(focused: Boolean): State<Float> =
     )
 
 private val ONE: () -> Float = { 1f }
+private val ZERO: () -> Float = { 0f }
 
 /**
  * Focus as a physical lift: scale to focusScale and shadow.focus; unfocused objects sit flat at
@@ -41,12 +42,14 @@ fun Modifier.lift(
     shape: Shape,
     origin: TransformOrigin = TransformOrigin.Center,
     fade: () -> Float = ONE,
+    tilt: () -> Float = ZERO,
 ) = graphicsLayer {
     val p = progress.value
     val s = lerp(1f, Tokens.Motion.focusScale, p)
     scaleX = s
     scaleY = s
     transformOrigin = origin
+    rotationZ = tilt()
     alpha = fade()
     compositingStrategy = CompositingStrategy.ModulateAlpha
     if (p > 0f) {
@@ -58,7 +61,10 @@ fun Modifier.lift(
     clip = shape != RectangleShape
 }
 
-private const val SHEEN_ALPHA = 0.26f
+private const val SHEEN_ALPHA = 0.34f
+
+/** Share of the rim's alpha an icon keeps at rest (glassEdge 0.16 x 0.5 = 0.08). */
+private const val REST_RIM = 0.5f
 private const val SHEEN_REACH_X = 0.55f
 private const val SHEEN_REACH_Y = 0.75f
 
@@ -79,9 +85,11 @@ fun DrawScope.drawFocusSheen(progress: Float) {
     )
 }
 
-/** A faint light rim (glassEdge, hairline) so a dark icon's edge reads when it is lifted. */
-fun DrawScope.drawFocusRim(progress: Float, scale: Scale, radius: Float) {
-    if (progress <= 0f) return
+/**
+ * A faint light rim (glassEdge, hairline) so a dark icon's edge reads on dark glass: half strength
+ * at rest, full when it is focused.
+ */
+fun DrawScope.drawIconRim(progress: Float, scale: Scale, radius: Float) {
     val w = scale.px(Tokens.Border.thin)
     drawRoundRect(
         Tokens.Palette.glassEdge,
@@ -89,6 +97,6 @@ fun DrawScope.drawFocusRim(progress: Float, scale: Scale, radius: Float) {
         size = Size(size.width - w, size.height - w),
         cornerRadius = CornerRadius(radius - w / 2f),
         style = Stroke(w),
-        alpha = progress,
+        alpha = lerp(REST_RIM, 1f, progress),
     )
 }

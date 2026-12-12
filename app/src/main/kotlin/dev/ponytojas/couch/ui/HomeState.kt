@@ -52,13 +52,13 @@ sealed interface ShelfCard {
     data class Content(val item: WatchNextItem) : ShelfCard
 
     /**
-     * Copy is given as string resources; [focusedText] replaces [text] while the card has focus.
+     * A card that asks for something, drawn like a Continue Watching card over the app's banner:
+     * one line, [title] at rest and [focusedText] (what pressing it does) while it has focus.
      */
     data class Action(
         val action: CardAction,
         @StringRes val title: Int,
-        @StringRes val text: Int,
-        @StringRes val focusedText: Int = text,
+        @StringRes val focusedText: Int,
     ) : ShelfCard
 }
 
@@ -190,7 +190,6 @@ class HomeState(
                 ShelfCard.Action(
                     CardAction.REQUEST_PERMISSION,
                     if (denied) R.string.card_denied_title else R.string.card_perm_title,
-                    if (denied) R.string.card_denied_text else R.string.card_perm_hint_grid,
                     if (denied) R.string.card_denied_text else R.string.card_perm_hint_focus,
                 )
             )

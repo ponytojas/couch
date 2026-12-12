@@ -20,7 +20,6 @@
     <string name="card_normal_title">Probar el modo normal</string>
     <string name="card_normal_text">Vuelve a iniciar couch con el contenido de tus apps.</string>
     <string name="card_perm_title">Mostrar lo que estás viendo</string>
-    <string name="card_perm_hint_grid">Pulsa ↑ y luego OK</string>
     <string name="card_perm_hint_focus">OK para permitir</string>
     <string name="card_denied_title">Acceso a los listados desactivado</string>
     <string name="card_denied_text">Permítelo en los ajustes del sistema</string>

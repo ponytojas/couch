@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -27,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -36,9 +34,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp as colorLerp
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import dev.ponytojas.couch.R
@@ -179,6 +175,7 @@ private fun Cards(state: HomeState, cards: List<ShelfCard>) {
     val top = s.px(Metrics.cardTop)
     val stride = s.px(Metrics.cardW + Tokens.Layout.tileGap)
     val idx = state.focus.shelfIndex
+    val art = (state.shelfTile as? Tile.App)?.app?.component?.let { ImageSrc.App(it) }
     val scrollX = remember { Animatable(0f) }
     // The cards appear one frame-burst apart instead of all in the frame the shelf changes, so a
     // key press that lands on a busy shelf never composes and decodes five cards at once.
@@ -209,6 +206,7 @@ private fun Cards(state: HomeState, cards: List<ShelfCard>) {
                 key(id) {
                     ShelfCardView(
                         card,
+                        art = art,
                         x = left + i * stride,
                         y = top,
                         focused = state.focus.zone == Zone.SHELF && idx == i,
@@ -220,7 +218,13 @@ private fun Cards(state: HomeState, cards: List<ShelfCard>) {
 }
 
 @Composable
-private fun ShelfCardView(card: ShelfCard, x: Float, y: Float, focused: Boolean) {
+private fun ShelfCardView(
+    card: ShelfCard,
+    art: ImageSrc?,
+    x: Float,
+    y: Float,
+    focused: Boolean,
+) {
     val s = LocalScale.current
     val w = Metrics.cardW
     val h = Metrics.cardH
@@ -238,7 +242,7 @@ private fun ShelfCardView(card: ShelfCard, x: Float, y: Float, focused: Boolean)
     ) {
         when (card) {
             is ShelfCard.Content -> ContentCard(card, w, h)
-            is ShelfCard.Action -> ActionCard(card, p, focused)
+            is ShelfCard.Action -> ActionCard(card, art, w, h, focused)
         }
     }
 }
@@ -287,36 +291,53 @@ private fun ContentCard(card: ShelfCard.Content, w: Float, h: Float) {
     }
 }
 
+/**
+ * A card that asks for something, built like a Continue Watching card: the app's banner is the
+ * picture, one left-aligned line (sm) sits on a local gradient along the bottom. The line says what
+ * the card is at rest and what pressing it does while it has focus.
+ */
 @Composable
-private fun ActionCard(card: ShelfCard.Action, p: State<Float>, focused: Boolean) {
+private fun ActionCard(
+    card: ShelfCard.Action,
+    art: ImageSrc?,
+    w: Float,
+    h: Float,
+    focused: Boolean,
+) {
     val s = LocalScale.current
-    // Lighter body on focus, copy centred; the hint follows where the focus is.
-    Column(
-        Modifier.fillMaxSize()
-            .drawBehind {
-                drawRect(
-                    colorLerp(Tokens.Palette.surfaceRaised, Tokens.Palette.borderStrong, p.value)
-                )
+    val banner = rememberImage(art, s.pxInt(w), s.pxInt(h))
+    Box(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawRect(Tokens.Palette.surfaceRaised)
+            banner?.let {
+                drawImage(it, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
             }
-            .padding(s.dp(Tokens.Space.s6)),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        CText(
-            stringResource(card.title),
-            Tokens.Type.md,
-            Tokens.Palette.text,
-            weight = Tokens.Type.weight_bold,
-            maxLines = 2,
-            align = TextAlign.Center,
-        )
-        Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
-        CText(
-            stringResource(if (focused) card.focusedText else card.text),
-            Tokens.Type.sm,
-            if (focused) Tokens.Palette.text else Tokens.Palette.textMuted,
-            maxLines = 4,
-            align = TextAlign.Center,
-        )
+            val from = size.height * ACTION_SCRIM_START
+            drawRect(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    1f to Tokens.Palette.bg.copy(alpha = ACTION_SCRIM_ALPHA),
+                    startY = from,
+                    endY = size.height,
+                ),
+                topLeft = Offset(0f, from),
+                size = Size(size.width, size.height - from),
+            )
+        }
+        Box(
+            Modifier.fillMaxSize().padding(s.dp(Tokens.Space.s4)),
+            contentAlignment = Alignment.BottomStart,
+        ) {
+            CText(
+                stringResource(if (focused) card.focusedText else card.title),
+                Tokens.Type.sm,
+                Tokens.Palette.text,
+                maxLines = ACTION_LINES,
+            )
+        }
     }
 }
+
+private const val ACTION_SCRIM_START = 0.3f
+private const val ACTION_SCRIM_ALPHA = 0.92f
+private const val ACTION_LINES = 3

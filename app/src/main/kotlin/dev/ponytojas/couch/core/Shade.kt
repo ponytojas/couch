@@ -18,9 +18,16 @@ object Shade {
     const val BOTTOM_MID_ALPHA = 0.5f
     const val BOTTOM_ALPHA = 0.9f
 
-    /** Title gradient: [TITLE_ALPHA] at the title anchor, clear at [TITLE_RADIUS] (x width). */
-    const val TITLE_ALPHA = 0.7f
-    const val TITLE_RADIUS = 1000f / 1920f
+    /**
+     * Title gradient: an ellipse from the title anchor, [TITLE_ALPHA] flat up to [TITLE_PLATEAU] of
+     * its radii, then a smooth fall to clear. The radii (x width) cover the title block (two lines
+     * of 2xl, the metadata line) and `space.16` around it, so the text stays AA even over light art
+     * or a title baked into the picture.
+     */
+    const val TITLE_ALPHA = 0.55f
+    const val TITLE_RX = 1300f / 1920f
+    const val TITLE_RY = 440f / 1920f
+    const val TITLE_PLATEAU = 0.55f
 
     /** Opacity (0..1) of the page background over the pixel (x, y) of a w x h picture. */
     fun alpha(x: Int, y: Int, w: Int, h: Int, anchorX: Float, anchorY: Float): Float {
@@ -36,8 +43,18 @@ object Shade {
             }
         val dx = x - anchorX * w
         val dy = y - anchorY * w
-        val d = sqrt(dx * dx + dy * dy) / (TITLE_RADIUS * w)
-        val title = if (d >= 1f) 0f else TITLE_ALPHA * (1f - d)
+        val ex = dx / (TITLE_RX * w)
+        val ey = dy / (TITLE_RY * w)
+        val d = sqrt(ex * ex + ey * ey)
+        val title =
+            when {
+                d >= 1f -> 0f
+                d <= TITLE_PLATEAU -> TITLE_ALPHA
+                else -> {
+                    val t = (d - TITLE_PLATEAU) / (1f - TITLE_PLATEAU)
+                    TITLE_ALPHA * (1f - t * t * (3f - 2f * t))
+                }
+            }
         return 1f - (1f - bottom) * (1f - title)
     }
 
