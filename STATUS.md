@@ -20,7 +20,7 @@ acceptance. couch is installed on the TV for testing only; HOME stays AT4K.
 - [ ] Phase 1 acceptance, then HOME + rollback
 - [ ] Phase 2 Inputs, Live TV, rename inputs from the launcher
 - [ ] Phase 3 Recommendation rows
-- [ ] Phase 4 TMDB Trending in Spain
+- [~] Phase 4 TMDB Trending in Spain: built in round 7, waiting for the user's key (`scripts/set-tmdb-key.sh`)
 - [ ] Phase 5 Hardening and polish
 
 ## Decisions
@@ -228,6 +228,44 @@ must go through `install.sh`; a bare `adb install` brings the jank back until th
 |---|---|---|---|---|---|---|
 | Round 5 final (HEAD~ of round 6, bare adb install) | 522 | 46.0 MB | 0.42% | 5/8/10/13 | 885 KB | 33-34% (103 frames) |
 | Round 6 final, bench2.sh after install.sh | 430 | 50.6 MB (50.9 / 50.5 / 50.6) | 0.00% (0 of 485) | 5/6/7/10 | 900 KB | 0.0-1.0% (3 runs) |
+
+## Round 7 (2026-12-12): clean rest state, content row, pill, TMDB
+
+- Rest (focus in the dock): no cards. Hero = focused dock app's latest Continue Watching item (first app: latest across all
+  apps), title/logo top-left, metadata line, "T5 E2 · 56 %" + thin bar, pill, dock. Apps without content: blurred banner +
+  app name. Hero follows the dock after `motion.duration.normal` of stillness (debounce); no neighbour prefetch was needed.
+- Up from the dock: the dock steps down `Metrics.dockStep` (one grid pitch) with `motion.duration.normal` (graphicsLayer
+  translation only) and the content row (`layout.tileCard`) rises with it: permission/safe-mode card, Continue Watching across
+  apps (most recent first, 12 max), then TMDB trending recommendations. Up again: the pill. Down returns. Focus model:
+  `Zone.GRID / SHELF / PILL` (`FocusNav.revealed`, tested). With an empty row up goes straight to the pill.
+- Pill: time (Inter Display) + round avatar, `layout.pillHeight`, focus lifts it like a tile; OK opens a glass panel under it
+  ("Ajustes de la TV" = Settings.ACTION_SETTINGS, "Ajustes de couch" = the old settings screen + TMDB key row). Down on the last
+  entry or BACK closes it. Settings tile removed from the grid.
+- Avatar and TMDB key: `data/Secrets.kt`. Private files in `noBackupFilesDir/secrets` (allowBackup is false anyway), written
+  only through `SecretsProvider` (authority `dev.ponytojas.couch.secrets`, exported, `android:permission=android.permission.DUMP`,
+  write-only: `openFile` refuses read modes, query/insert/update/delete are no-ops). The adb shell holds DUMP, apps cannot
+  (signature|privileged|development). `scripts/set-avatar.sh` (sips -Z 160, stdin) and `scripts/set-tmdb-key.sh` (`read -s`,
+  stdin) use `adb shell content write --uri ...`; verified on this TV: the avatar written with `content write` shows in the pill.
+  The key is typed on the TV in a small platform dialog (EditText, masked) so no Compose text-input code is shipped.
+- TMDB (`tmdb/`): own JSON reader, search (title + year, es-ES), details with images + watch/providers in one call, text-free
+  backdrop (iso_639_1 null, best voted), logo (es, en, any; PNG only), trending Spain top 20 filtered to installed providers
+  (`ProviderMap`: ids from memory, to be re-checked against `/3/watch/providers/{movie,tv}?watch_region=ES` once a key exists),
+  12 h disk cache including misses and key validation (by fingerprint), stale served offline. States none / checking / valid /
+  invalid / offline. The user has not entered a key: everything is covered by unit tests with a fake HTTP; on the TV only the
+  no-key state was checked (hero shows today's art, no network use).
+- Hero treatment with a match: TMDB backdrop (w1280) gets a left-side shade + the bottom fade baked in (`Shade` side mode); the
+  logo is drawn aspect-kept in the `layout.heroLogo` box, left-aligned, else the name in Inter Display bold 2xl.
+- Font: Inter Display (OFL, Inter 4.1, Latin subset; semibold + bold, 44 KB each) for titles, clock and panel titles.
+
+Hero switching cost (release, after install.sh, TV noisy as usual). Hero decode from the disk cache (fetch-free, crop, shade,
+blurred copies, hardware copy; background thread) 114-136 ms warm, 802 ms for the very first one after an uncompiled install.
+Fast along the dock = 3 x (5 right, 5 left) with 0.35 s between keys (every stop outlasts the debounce, so every stop switches
+the hero): 754 frames, 0 janky, p50/p90/p95/p99 5/6/6/8 ms, PSS 44.3 MB. At most two hero bitmaps are alive (the crossfade
+pair), so no budget was missed and the fixed last-watched fallback was not needed.
+
+| Build | Cold median | PSS median | Janky | p50/p90/p95/p99 ms | APK | Vertical (jank2 ud) |
+|---|---|---|---|---|---|---|
+| Round 7 final, bench2.sh | 443 (432-451) | 48.3 MB (48.3 / 45.1 / 48.4) | 0.00% (0 of 58) | 6/8/9/10 | 962 KB | 0.6% (1 of 168), twice |
 
 ## Probes (read-only)
 
