@@ -1,5 +1,7 @@
 package dev.ponytojas.couch.core
 
+import kotlin.math.abs
+
 /** Cheap blur for the small backdrop bitmap: repeated separable box blur on opaque ARGB pixels. */
 object BoxBlur {
     private const val CHROMA = 0.6f
@@ -41,7 +43,12 @@ object BoxBlur {
             val b = (c and 0xFF) / 255f
             val l = 0.2126f * r + 0.7152f * g + 0.0722f * b
             val target = floor + l * (cap - floor)
-            fun ch(v: Float) = ((target + (v - l) * CHROMA) * 255f + 0.5f).toInt().coerceIn(0, 255)
+            // Saturated low-luma pixels (pure blue has weight 0.07) would keep a large chroma
+            // offset and show as
+            // bright dots: bound the offset so every channel stays within [0, 2 * target].
+            val dev = maxOf(abs(r - l), abs(g - l), abs(b - l))
+            val k = if (dev > 0f) minOf(CHROMA, target / dev) else 0f
+            fun ch(v: Float) = ((target + (v - l) * k) * 255f + 0.5f).toInt().coerceIn(0, 255)
             px[i] = (0xFF shl 24) or (ch(r) shl 16) or (ch(g) shl 8) or ch(b)
         }
     }

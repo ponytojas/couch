@@ -35,4 +35,22 @@ class BoxBlurTest {
         assertEquals(gray(150), px[0])
         assertEquals(gray(50), px[1])
     }
+
+    @Test
+    fun compressLumaKeepsSaturatedPixelsDark() {
+        val floor = 0.08f
+        val cap = 0.30f
+        val px =
+            intArrayOf(
+                0xFF0000FF.toInt(),
+                0xFFFF0000.toInt(),
+                0xFF000000.toInt(),
+                0xFFFFFFFF.toInt(),
+            )
+        BoxBlur.compressLuma(px, floor, cap)
+        for (c in px) {
+            val max = maxOf(c shr 16 and 0xFF, c shr 8 and 0xFF, c and 0xFF)
+            assertTrue("channel $max over 2 * cap", max <= (2 * cap * 255).toInt() + 1)
+        }
+    }
 }

@@ -210,3 +210,5 @@ always slow (1.0-1.2 s) and counts as one of the ten. Code PSS varies between 2.
 
 1. tvos-glass style package from the user's Apple TV references (blocks Phase 1 visual work).
 2. Phase 1: Top Shelf + app grid (tvOS layout), Continue Watching, HOME + rollback; launch via the per-app strategy above.
+
+- 2026-12-12: backdrop luminance compression bounded the chroma offset (saturated low-luma pixels showed as blue dots on the AT4K backdrop); regression test in BoxBlurTest.
