@@ -22,6 +22,7 @@ import dev.ponytojas.couch.core.HeroRotation
 import dev.ponytojas.couch.core.LaunchPolicy
 import dev.ponytojas.couch.core.OkAction
 import dev.ponytojas.couch.core.OkRoute
+import dev.ponytojas.couch.core.RotationMemory
 import dev.ponytojas.couch.core.RotationTimer
 import dev.ponytojas.couch.core.WatchNextItem
 import dev.ponytojas.couch.core.Zone
@@ -216,6 +217,7 @@ class HomeState(
         private set
 
     private var rotPos by mutableStateOf(RotPos(null, 0))
+    private val rotMemory = RotationMemory()
     private val timer = RotationTimer()
 
     private var leftFirstApp by mutableStateOf(false)
@@ -411,13 +413,7 @@ class HomeState(
                             }
                         })
                     .map { RotItem.Rec(Recommendation(it, app)) }
-        HeroRotation.candidates(first.orEmpty(), own, tops) {
-            "t:" +
-                when (it) {
-                    is RotItem.Content -> Tmdb.normalize(it.item.title)
-                    is RotItem.Rec -> Tmdb.normalize(it.rec.e.title)
-                }
-        }
+        HeroRotation.candidates(first.orEmpty(), own, tops, ::rotKey)
     }
 
     /** The dock app whose hero is rotating, or null (off, nothing to rotate, not at rest). */
@@ -431,8 +427,20 @@ class HomeState(
         app.pkg
     }
 
+    private fun rotKey(r: RotItem): String =
+        "t:" +
+            when (r) {
+                is RotItem.Content -> Tmdb.normalize(r.item.title)
+                is RotItem.Rec -> Tmdb.normalize(r.rec.e.title)
+            }
+
+    /** Where this dock app's rotation stands; remembered per app while couch runs. */
     private val rotationIndex: Int
-        get() = rotPos.takeIf { it.scope == rotationScope }?.index ?: 0
+        get() {
+            rotPos // read: advancing the rotation recomposes
+            val scope = rotationScope ?: return 0
+            return rotMemory.resolve(scope, rotationCandidates.map(::rotKey))
+        }
 
     /** Page dots for the rotating set: (count, current), or null when nothing rotates. */
     val rotationDots: Pair<Int, Int>?
@@ -473,7 +481,9 @@ class HomeState(
         val next = nextRotItem() ?: return
         if (next is RotItem.Content) stopWaiting(next.item)
         val n = rotationCandidates.size
-        rotPos = RotPos(scope, (rotationIndex + 1) % n)
+        val index = (rotationIndex + 1) % n
+        rotMemory.remember(scope, index, rotKey(rotationCandidates[index]))
+        rotPos = RotPos(scope, index)
     }
 
     /**
@@ -756,6 +766,7 @@ class HomeState(
         panelOpen = false
         if (editing) cancelEdit()
         focus = FocusState()
+        rotMemory.clear()
         rotPos = RotPos(null, 0)
         syncShelf(immediate = true)
     }
@@ -806,7 +817,6 @@ class HomeState(
             else -> {
                 val before = focus
                 focus = nav.move(focus, d, tiles.size, shelfCards.size)
-                if (focus != before) rotPos = RotPos(null, 0)
                 if (focus.index != before.index) syncShelf()
             }
         }

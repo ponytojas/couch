@@ -13,8 +13,12 @@ object LaunchPolicy {
             Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
             Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
 
-    /** Opening an app from the grid. */
-    const val APP_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+    /**
+     * Opening an app from the dock or grid: always its start screen, even if its task was left
+     * inside a show. Like content, the background process is killed first (Prime Video crashes on
+     * CLEAR_TASK while its process lives).
+     */
+    const val APP_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
 
     /** Opening content: the target's background process is killed first, then a fresh task. */
     const val CONTENT_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK

@@ -101,3 +101,42 @@ class HeroRotationTest {
         assertEquals(OkAction.SETTINGS_ROW, OkRoute.route(false, true, false, Zone.GRID))
     }
 }
+
+class RotationMemoryTest {
+    @org.junit.Test
+    fun resumesWhereTheAppWasLeft() {
+        val m = RotationMemory()
+        val keys = listOf("a", "b", "c", "d", "e")
+        org.junit.Assert.assertEquals(0, m.resolve("hbo", keys))
+        m.remember("hbo", 3, "d")
+        m.remember("netflix", 1, "b")
+        org.junit.Assert.assertEquals(3, m.resolve("hbo", keys))
+        org.junit.Assert.assertEquals(1, m.resolve("netflix", keys))
+    }
+
+    @org.junit.Test
+    fun findsTheSameItemWhenTheListChanged() {
+        val m = RotationMemory()
+        m.remember("hbo", 3, "d")
+        org.junit.Assert.assertEquals(1, m.resolve("hbo", listOf("x", "d", "y")))
+    }
+
+    @org.junit.Test
+    fun clampsWhenTheItemIsGone() {
+        val m = RotationMemory()
+        m.remember("hbo", 3, "d")
+        org.junit.Assert.assertEquals(1, m.resolve("hbo", listOf("x", "y")))
+        org.junit.Assert.assertEquals(0, m.resolve("hbo", emptyList()))
+        m.clear()
+        org.junit.Assert.assertEquals(0, m.resolve("hbo", listOf("x", "d")))
+    }
+}
+
+class AppLaunchFlagsTest {
+    @org.junit.Test
+    fun appTilesResetTheTask() {
+        val f = LaunchPolicy.APP_FLAGS
+        org.junit.Assert.assertTrue(f and android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
+        org.junit.Assert.assertTrue(f and android.content.Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+    }
+}

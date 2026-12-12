@@ -13,6 +13,7 @@ import dev.ponytojas.couch.data.AppEntry
 /** Starts apps and content. Every call is guarded: a bad link never crashes the launcher. */
 class Launcher(private val context: Context) {
     fun openApp(app: AppEntry): Boolean = guarded {
+        killBackground(app.pkg)
         context.startActivity(app.launchIntent().addFlags(LaunchPolicy.APP_FLAGS))
         true
     }
@@ -30,13 +31,19 @@ class Launcher(private val context: Context) {
             intent.selector = null
             intent.flags = LaunchPolicy.CONTENT_FLAGS
             // Measured in Phase 0: a running target ignores the link, so kill it first.
-            (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
-                .killBackgroundProcesses(target)
+            killBackground(target)
             context.startActivity(intent)
             true
         }
         if (started) return true
         return installedApps[target]?.let { openApp(it) } ?: false
+    }
+
+    private fun killBackground(pkg: String) {
+        try {
+            (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
+                .killBackgroundProcesses(pkg)
+        } catch (_: Throwable) {}
     }
 
     private fun buildIntent(item: WatchNextItem, target: String): Intent? {

@@ -82,6 +82,27 @@ class RotationTimer(private val leadMs: Long = PREFETCH_LEAD_MS) {
     }
 }
 
+/**
+ * Per dock app: the rotation item last shown, so moving away and back resumes there. The item is
+ * remembered by key; if the list changed meanwhile it is found again by key, else the old index is
+ * clamped.
+ */
+class RotationMemory {
+    private val saved = HashMap<String, Pair<Int, String>>()
+
+    fun remember(scope: String, index: Int, key: String) {
+        saved[scope] = index to key
+    }
+
+    fun resolve(scope: String, keys: List<String>): Int {
+        val (index, key) = saved[scope] ?: return 0
+        val found = keys.indexOf(key)
+        return if (found >= 0) found else index.coerceIn(0, (keys.size - 1).coerceAtLeast(0))
+    }
+
+    fun clear() = saved.clear()
+}
+
 /** What an OK press does, decided by where focus is (never by what the hero shows). */
 enum class OkAction {
     PANEL_ITEM,
