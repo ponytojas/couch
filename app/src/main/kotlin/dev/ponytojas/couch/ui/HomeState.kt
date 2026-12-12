@@ -69,7 +69,6 @@ enum class Access {
 
 enum class CardAction {
     REQUEST_PERMISSION,
-    SWITCH_LAUNCHER,
     EXIT_SAFE_MODE,
 }
 
@@ -327,15 +326,10 @@ class HomeState(
         if (safeMode) {
             return@derivedStateOf listOf(
                 ShelfCard.Action(
-                    CardAction.SWITCH_LAUNCHER,
-                    R.string.card_switch_title,
-                    R.string.card_switch_text,
-                ),
-                ShelfCard.Action(
                     CardAction.EXIT_SAFE_MODE,
                     R.string.card_normal_title,
                     R.string.card_normal_text,
-                ),
+                )
             )
         }
         val out = ArrayList<ShelfCard>()
@@ -990,7 +984,6 @@ class HomeState(
             is ShelfCard.Action ->
                 when (card.action) {
                     CardAction.REQUEST_PERMISSION -> requestPermission()
-                    CardAction.SWITCH_LAUNCHER -> launcher.switchLauncher()
                     CardAction.EXIT_SAFE_MODE -> exitSafeMode()
                 }
             null -> Unit

@@ -13,8 +13,6 @@
     <string name="edit_key_back">Atrás</string>
     <string name="edit_do_cancel">cancelar</string>
 
-    <string name="card_switch_title">Cambiar de launcher</string>
-    <string name="card_switch_text">couch se cerró varias veces seguidas. Elige otra app de inicio.</string>
     <string name="card_normal_title">Probar el modo normal</string>
     <string name="card_normal_text">Vuelve a iniciar couch con el contenido de tus apps.</string>
     <string name="card_perm_title">Mostrar lo que estás viendo</string>

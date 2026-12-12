@@ -101,17 +101,6 @@ class Launcher(private val context: Context) {
         true
     }
 
-    /** Clears our preferred-HOME choice and fires HOME so the system chooser can appear. */
-    fun switchLauncher(): Boolean = guarded {
-        context.packageManager.clearPackagePreferredActivities(context.packageName)
-        context.startActivity(
-            Intent(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_HOME)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-        true
-    }
-
     private inline fun guarded(block: () -> Boolean): Boolean =
         try {
             block()
