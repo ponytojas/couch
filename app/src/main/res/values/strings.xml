@@ -57,4 +57,5 @@
     <string name="detail_cast">Reparto: %1$s</string>
     <string name="detail_no_key">Sin clave de TMDB: solo se muestra lo que ya se sabe</string>
     <string name="detail_failed">No se pudieron cargar los detalles</string>
+    <string name="console_on">Encendida</string>
 </resources>

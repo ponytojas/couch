@@ -53,7 +53,23 @@ class TvInputSource(private val context: Context) {
             parentId = info.parentId,
             hasChannels = kind == InputKind.LIVE_TV && firstChannel(info.id) != null,
             port = if (kind == InputKind.LIVE_TV) null else port(info),
+            power = if (kind == InputKind.LIVE_TV) InputSignal.UNKNOWN else power(m, info, signal),
         )
+    }
+
+    /**
+     * Power of the device behind an input: a CEC device input is always CONNECTED (probed: the
+     * PlayStation 4 in standby still reads 0), the port it sits on reads STANDBY then, so a child
+     * takes its parent's state.
+     */
+    private fun power(m: TvInputManager, info: TvInputInfo, own: InputSignal): InputSignal {
+        val parent = info.parentId ?: return own
+        return when (runCatching { m.getInputState(parent) }.getOrNull()) {
+            TvInputManager.INPUT_STATE_CONNECTED -> InputSignal.CONNECTED
+            TvInputManager.INPUT_STATE_CONNECTED_STANDBY -> InputSignal.STANDBY
+            TvInputManager.INPUT_STATE_DISCONNECTED -> InputSignal.DISCONNECTED
+            else -> own
+        }
     }
 
     /** The HDMI port, from the port input's id (`.../HW2`) or, for a CEC device, its parent's. */

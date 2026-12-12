@@ -13,6 +13,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.ponytojas.couch.R
 import dev.ponytojas.couch.core.ArtPolicy
+import dev.ponytojas.couch.core.ConsoleCard
+import dev.ponytojas.couch.core.ConsoleWatch
 import dev.ponytojas.couch.core.ContinueWatching
 import dev.ponytojas.couch.core.Dir
 import dev.ponytojas.couch.core.DockOrder
@@ -83,6 +85,9 @@ sealed interface ShelfCard {
     data class Content(val item: WatchNextItem) : ShelfCard
 
     data class Recommended(val rec: Recommendation) : ShelfCard
+
+    /** A console or other HDMI device that just turned on: OK switches the TV to its input. */
+    data class Console(val input: TvInput, val since: Long) : ShelfCard
 
     /**
      * A card that asks for something, drawn like a Continue Watching card over the app's banner:
@@ -245,6 +250,34 @@ class HomeState(
             InputList.visible(allInputs).map { PanelEntry.Input(it) }
     }
 
+    private val consoleWatch = ConsoleWatch()
+    private var consoles by mutableStateOf<List<ConsoleCard>>(emptyList())
+
+    private val consoleCards: List<ShelfCard.Console> by derivedStateOf {
+        consoles.mapNotNull { c ->
+            allInputs.firstOrNull { it.id == c.inputId }?.let { ShelfCard.Console(it, c.since) }
+        }
+    }
+
+    /** When the oldest console card expires (elapsed realtime ms), or null. */
+    val consoleDeadline: Long?
+        get() = if (consoles.isEmpty()) null else consoles.minOf { it.since } + ConsoleWatch.TTL_MS
+
+    /**
+     * Applies a change of the console cards (they sit first in the row): keeps focus on its card.
+     */
+    private fun changeConsoles(change: () -> List<ConsoleCard>) {
+        val before = consoleCards.size
+        consoles = change()
+        val delta = consoleCards.size - before
+        if (delta != 0 && focus.zone == Zone.SHELF) {
+            focus = focus.copy(shelfIndex = (focus.shelfIndex + delta).coerceAtLeast(0))
+        }
+        clampFocus()
+    }
+
+    fun expireConsoles() = changeConsoles { consoleWatch.expire(SystemClock.elapsedRealtime()) }
+
     /** True for a moment after an input could not be opened. */
     var inputError by mutableStateOf(false)
         private set
@@ -378,7 +411,7 @@ class HomeState(
                 )
             )
         }
-        val out = ArrayList<ShelfCard>()
+        val out = ArrayList<ShelfCard>(consoleCards)
         if (access != Access.GRANTED) {
             val denied = access == Access.DENIED
             out +=
@@ -432,6 +465,13 @@ class HomeState(
         when (card) {
             is ShelfCard.Recommended -> heroOf(card.rec)
             is ShelfCard.Content -> heroOf(card.item)
+            is ShelfCard.Console ->
+                HeroSpec(
+                    title = card.input.display,
+                    meta = context.getString(R.string.console_on),
+                    banner = bannerOf(dockApp),
+                    keepArt = true,
+                )
             else -> restHero()
         }
     }
@@ -1015,6 +1055,7 @@ class HomeState(
             delay(delayMs)
             val list = withContext(Dispatchers.IO) { inputSource.load() }
             if (list != systemInputs) systemInputs = list
+            changeConsoles { consoleWatch.update(allInputs, SystemClock.elapsedRealtime()) }
             panelIndex = panelIndex.coerceIn(0, panelEntries.size - 1)
         }
     }
@@ -1025,6 +1066,7 @@ class HomeState(
         if (o.isDefault) next.remove(id) else next[id] = o
         inputOverrides = next
         prefs.inputOverrides = next
+        changeConsoles { consoleWatch.update(allInputs, SystemClock.elapsedRealtime()) }
         panelIndex = panelIndex.coerceIn(0, panelEntries.size - 1)
     }
 
@@ -1088,6 +1130,10 @@ class HomeState(
         when (val card = shelfCards.getOrNull(focus.shelfIndex)) {
             is ShelfCard.Content -> launcher.openContent(card.item, allApps.associateBy { it.pkg })
             is ShelfCard.Recommended -> launcher.openApp(card.rec.app)
+            is ShelfCard.Console ->
+                if (launcher.openInput(card.input, null)) {
+                    changeConsoles { consoleWatch.dismiss(card.input.id) }
+                }
             is ShelfCard.Action ->
                 when (card.action) {
                     CardAction.REQUEST_PERMISSION -> requestPermission()

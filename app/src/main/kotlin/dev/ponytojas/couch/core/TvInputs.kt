@@ -27,6 +27,12 @@ data class SystemInput(
     val hasChannels: Boolean = false,
     /** HDMI port number the input sits on (itself or behind a CEC device), when known. */
     val port: Int? = null,
+    /**
+     * Whether the device behind the input is powered on, as far as the system says: a CEC device
+     * input stays CONNECTED even in standby, so its port's state is the one that follows the
+     * device's power. Defaults to [signal].
+     */
+    val power: InputSignal = signal,
 )
 
 /** The user's changes to one input: a name of their own and/or hidden from the panel. */
@@ -45,6 +51,8 @@ data class TvInput(
     val hidden: Boolean,
     /** [name] as listed: two unnamed inputs with the same label get their port appended. */
     val display: String = name,
+    /** See [SystemInput.power]. */
+    val power: InputSignal = signal,
 )
 
 /** Overrides in one preference string: `id TAB hidden(0|1) TAB name` per line. */
@@ -95,7 +103,16 @@ object InputList {
         val entries =
             collapse(system).map {
                 val o = overrides[it.id] ?: InputOverride()
-                it to TvInput(it.id, o.name ?: it.label, it.label, it.kind, it.signal, o.hidden)
+                it to
+                    TvInput(
+                        it.id,
+                        o.name ?: it.label,
+                        it.label,
+                        it.kind,
+                        it.signal,
+                        o.hidden,
+                        power = it.power,
+                    )
             }
         val groups = entries.groupBy { it.second.name.lowercase() }
         return entries.map { (src, input) ->

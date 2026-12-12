@@ -93,9 +93,13 @@ internal fun InputItem(
  * The input's glyph, drawn as strokes of one weight: a plug (HDMI), an antenna (Live TV), a jack.
  */
 @Composable
-private fun InputIcon(kind: InputKind, color: Color) {
+internal fun InputIcon(
+    kind: InputKind,
+    color: Color,
+    size: Float = Tokens.Space.s8,
+) {
     val s = LocalScale.current
-    Canvas(Modifier.size(s.dp(Tokens.Space.s8))) {
+    Canvas(Modifier.size(s.dp(size))) {
         val stroke =
             Stroke(
                 width = s.px(Tokens.Border.thick * 1.5f),

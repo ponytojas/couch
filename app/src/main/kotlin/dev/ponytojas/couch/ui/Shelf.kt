@@ -42,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import dev.ponytojas.couch.R
+import dev.ponytojas.couch.core.InputKind
 import dev.ponytojas.couch.core.Zone
 import dev.ponytojas.couch.gen.Tokens
 import dev.ponytojas.couch.img.ImageLoader
@@ -340,6 +341,7 @@ private fun Cards(state: HomeState, cards: List<ShelfCard>) {
                         is ShelfCard.Content -> "wn${card.item.id}"
                         is ShelfCard.Recommended -> "rec${card.rec.e.type}${card.rec.e.id}"
                         is ShelfCard.Action -> card.action.name
+                        is ShelfCard.Console -> "console${card.input.id}"
                     }
                 key(id) {
                     ShelfCardView(
@@ -382,6 +384,7 @@ private fun ShelfCardView(
             is ShelfCard.Content -> ContentCard(card, w, h)
             is ShelfCard.Recommended -> RecommendedCard(card, w, h)
             is ShelfCard.Action -> ActionCard(card, art, w, h, focused)
+            is ShelfCard.Console -> ConsoleCardView(card)
         }
     }
 }
@@ -494,3 +497,34 @@ private fun ActionCard(
 private const val ACTION_SCRIM_START = 0.3f
 private const val ACTION_SCRIM_ALPHA = 0.92f
 private const val ACTION_LINES = 3
+
+/**
+ * A device that just turned on: the HDMI plug and its name ("PlayStation 4", or the user's own),
+ * "Encendida" under it. Plain glass-dark card like the others; OK switches the TV to the input.
+ */
+@Composable
+private fun ConsoleCardView(card: ShelfCard.Console) {
+    val s = LocalScale.current
+    Box(
+        Modifier.fillMaxSize()
+            .background(Tokens.Palette.surfaceRaised)
+            .padding(s.dp(Tokens.Space.s6))
+    ) {
+        InputIcon(InputKind.HDMI, Tokens.Palette.text, Tokens.Space.s12)
+        Column(Modifier.align(Alignment.BottomStart)) {
+            CText(
+                card.input.display,
+                Tokens.Type.lg,
+                Tokens.Palette.text,
+                weight = Tokens.Type.weight_bold,
+                display = true,
+            )
+            Spacer(Modifier.height(s.dp(Tokens.Space.s1)))
+            CText(
+                stringResource(R.string.console_on),
+                Tokens.Type.sm,
+                Tokens.Palette.textMuted,
+            )
+        }
+    }
+}

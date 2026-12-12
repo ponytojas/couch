@@ -1,5 +1,6 @@
 package dev.ponytojas.couch.ui
 
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.RepeatMode
@@ -143,6 +144,13 @@ fun HomeScreen(state: HomeState) {
                 state.idleTick()
                 delay(IDLE_POLL_MS)
             }
+        }
+        // A console card leaves after its time to live.
+        val deadline = state.consoleDeadline
+        LaunchedEffect(deadline) {
+            if (deadline == null) return@LaunchedEffect
+            delay(maxOf(deadline - SystemClock.elapsedRealtime(), 0L))
+            state.expireConsoles()
         }
         val neighbours = state.neighbourArt
         LaunchedEffect(neighbours) {
