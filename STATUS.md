@@ -147,6 +147,43 @@ always slow (1.0-1.2 s) and counts as one of the ten. Code PSS varies between 2.
   compression.
 - No first-row app has Watch Next content on the TV today (all five show the empty shelf), so no real shelf-card shot.
 
+## Phase 1 redesign: tvOS 26 home (2026-12-12, round 5)
+
+Rebuilt from the rewritten tvos-glass package (Apple's own screenshots as ground truth; side by side in
+`shots/2026-12-12-r5/00-side-by-side.png`). Decisions:
+
+- Full-bleed art is the screen: the focused (else first) Continue Watching item's art, decoded 1280x720 RGB_565
+  (hardware bitmap, 1.8 MB, `ImageLoader.loadHero`, LRU of 2 = the crossfade pair, WebP on disk), scaled up, sharp. The
+  legibility gradients (bottom, behind the title) are BAKED into the pixels once on the worker (`core/Shade`, tested)
+  instead of two more full-screen draws per frame. Apps with nothing to show: the banner, blurred (1/16 canvas) and
+  enlarged, light variant (`Backdrop.Entry.frost`), with the app name top-left. The Settings tile keeps the last art.
+- Title top-left (2xl bold, one sm metadata line), clock = glass pill top-right, no app-name header, no message boxes.
+- Cards: `tileCard` 400x225 just above the dock, 4 across from the keyline, one `Canvas` per card (art + scrim +
+  progress), decoded at card size, only the visible window composed and appearing 3 frames apart (`STAGGER_FRAMES`).
+- Dock: one glass panel (radius.xl, `color.dark.glass`, rim `glassEdge` brightest on top, light blurred copy of the art
+  under the glass), its own layer translated with the grid scroll, rounded clip = the layer's (no path clip). Six 252x142
+  icons inset 40, row 2 peeks at y 1044 (tokens give rowGap 72; reference 1052).
+- Focus: scale 1.2 from the centre, `shadow.focus`, soft diagonal white sheen on the upper part, faint light rim on dark
+  icons. NO dimming (restDim 1.0): dim code and luminance-aware rest brightness removed. Rows 2+ name the focused icon.
+- Rows 2+: grid scrolls by whole rows (dock with row 0), art crossfades to its blurred darkened copy (`Backdrop.dark`),
+  title and cards fade out, clock stays. Edit header sits where the title goes (fades with it when scrolled; the hints
+  are therefore not visible while editing in rows 2+, accepted).
+- Font Inter 4.1 (OFL), Regular/SemiBold(=medium)/Bold subset to Latin-1 + punctuation + arrows, 122 KB, `res/font`;
+  licence in `app/src/main/assets/licenses/Inter-OFL.txt`. Generator learned `border`; `shelfHeight` is gone from code.
+- Deviations from the references: icons 16:9 (252x142, Android banners) not 5:3; no "swipe up" hint (D-pad has no
+  swipe); the first column scales from the centre (the 40 px dock padding absorbs the 25 px overhang); portrait poster
+  art would be centre-cropped (providers here give 16:9); frost is aligned to the screen only while focus is in row 1.
+- Measured: the shelf of an app WITH content (HBO Max is now in row 1 of the grid) costs jank on the main thread when
+  it appears; before the card stagger, left/right over it gave 6-9% janky (no-content apps 3%); after it 0.4%. Vertical
+  scroll (focus row 1 -> 3 and back, keys 0.4 s apart) still shows 25-40% janky frames in a dedicated run even with
+  shelf, background and dock disabled (16%), so it is the tile grid scroll itself; not in the standard bench protocol
+  (0.15 s keys cut the animation). Open item for the next round.
+
+| Build | Cold median | PSS median | Janky | p50/p90/p95/p99 ms | APK |
+|---|---|---|---|---|---|
+| Round 5 first cut (before shade bake / card stagger) | 543 | 61 MB (Code 13-14 MB) | 6.75% | 9/12/19/48 | 917 KB |
+| Round 5 final, bench2.sh | 522 (first after install 590) | 46.0 MB (46.0 / 46.2 / 45.8) | 0.42% (2 of 480) | 5/8/10/13 | 885 KB |
+
 ## Probes (read-only)
 
 - `wm size` 1920x1080 (physical); `wm density` physical 320, override 290 (effective 290 dpi, so 1 dp = 1.8125 px,

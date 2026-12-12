@@ -157,6 +157,17 @@ class HomeState(
             if (shelfPkg == SETTINGS_KEY) Tile.Settings
             else tiles.firstOrNull { it is Tile.App && it.app.pkg == shelfPkg }
 
+    /**
+     * Item whose art fills the screen and whose title heads it: the focused card while the focus is
+     * in the cards row, else the first Continue Watching item of the shelf app.
+     */
+    val heroItem: WatchNextItem?
+        get() {
+            val cards = cardsFor(shelfTile).filterIsInstance<ShelfCard.Content>()
+            val at = if (focus.zone == Zone.SHELF) focus.shelfIndex else 0
+            return (cards.getOrNull(at) ?: cards.firstOrNull())?.item
+        }
+
     fun cardsFor(tile: Tile?): List<ShelfCard> {
         if (safeMode) {
             return listOf(

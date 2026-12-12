@@ -9,13 +9,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.em
+import dev.ponytojas.couch.R
 import dev.ponytojas.couch.gen.Tokens
 
 private const val ELLIPSIS = "\u2026"
+
+/** Inter (OFL), Latin subset: regular, semibold for the medium weight, and bold. */
+val Inter =
+    FontFamily(
+        Font(R.font.inter_regular, FontWeight.Normal),
+        Font(R.font.inter_semibold, FontWeight.Medium),
+        Font(R.font.inter_bold, FontWeight.Bold),
+    )
 
 /** Text sized from the type scale (canvas px) through the single [Scale] helper. */
 @Composable
@@ -38,6 +49,7 @@ fun CText(
         style =
             TextStyle(
                 color = color,
+                fontFamily = Inter,
                 fontSize = s.sp(size),
                 fontWeight = FontWeight(weight),
                 lineHeight =

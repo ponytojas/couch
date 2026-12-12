@@ -2,23 +2,25 @@ package dev.ponytojas.couch.ui
 
 import dev.ponytojas.couch.gen.Tokens
 
-/**
- * Sizes derived from the tokens so the grid and the shelf both fill the keylines (safeX to
- * maxWidth - safeX) and share the right edge. Canvas px (1920x1080).
- */
+/** Sizes derived from the tokens, in canvas px (1920x1080). */
 object Metrics {
-    private const val CARD_COLUMNS = 4
-    private const val EDGES = 2
-
-    private val inner = Tokens.Layout.maxWidth - EDGES * Tokens.Layout.safeX
-
-    /** App tile: [Tokens.Layout.columns] tiles and their gutters fill the width; height stays. */
-    val appW = (inner - (Tokens.Layout.columns - 1) * Tokens.Layout.tileGap) / Tokens.Layout.columns
+    /** App icon: six across inside the dock, 252 x 142 (16:9 Android banners). */
+    val appW = Tokens.Layout.tileApp.w
     val appH = Tokens.Layout.tileApp.h
 
-    /** Shelf card: four cards across the same width, 16:9 as in the token. */
-    val cardW = (inner - (CARD_COLUMNS - 1) * Tokens.Layout.tileGap) / CARD_COLUMNS
-    val cardH = cardW * Tokens.Layout.tileCard.h / Tokens.Layout.tileCard.w
+    /** Shelf card (Continue Watching), 16:9. */
+    val cardW = Tokens.Layout.tileCard.w
+    val cardH = Tokens.Layout.tileCard.h
+
+    /** Left edge of the first icon: the dock inset plus its padding (also the safe keyline). */
+    val gridLeft = Tokens.Layout.dockInsetX + Tokens.Layout.dockPad
+
+    /** Top of the first row of icons: inside the dock panel. */
+    val gridTop = Tokens.Layout.dockTop + Tokens.Layout.dockPad
+
+    /** The dock panel: one slab behind the first row. */
+    val dockW = Tokens.Layout.maxWidth - 2 * Tokens.Layout.dockInsetX
+    val dockH = appH + 2 * Tokens.Layout.dockPad
 
     /** One line of a focus label (type.scale.sm). */
     val labelLine = Tokens.Type.sm * Tokens.Type.lineHeight_tight
@@ -28,7 +30,9 @@ object Metrics {
     val appOverhang = overhang(appH)
     val cardOverhang = overhang(cardH)
 
-    /** Space a focus label needs under a tile: lift overhang, gap, one line. */
+    /** Space a focus label needs under an icon: lift overhang, gap, one line. */
     val appLabelSlot = appOverhang + Tokens.Space.s3 + labelLine
-    val cardLabelSlot = cardOverhang + Tokens.Space.s3 + labelLine
+
+    /** Top of the cards: just above the dock, with the lifted card clear of it. */
+    val cardTop = Tokens.Layout.dockTop - Tokens.Space.s8 - cardOverhang - cardH
 }

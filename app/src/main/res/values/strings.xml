@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="shelf_continue">Seguir viendo</string>
-    <string name="shelf_empty_app">Nada que seguir viendo aquí todavía.</string>
     <string name="shelf_empty_settings">Apps ocultas y opciones del launcher.</string>
     <string name="safe_mode_title">Modo seguro</string>
     <string name="safe_mode_sub">Sin proveedores ni red</string>

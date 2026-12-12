@@ -5,10 +5,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -24,19 +25,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp as colorLerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -49,6 +49,7 @@ import dev.ponytojas.couch.core.GridScroll
 import dev.ponytojas.couch.core.Zone
 import dev.ponytojas.couch.gen.Tokens
 import dev.ponytojas.couch.img.Backdrop
+import dev.ponytojas.couch.img.ImageLoader
 import dev.ponytojas.couch.img.ImageSrc
 import dev.ponytojas.couch.img.rememberImage
 import java.util.Date
@@ -56,23 +57,23 @@ import kotlin.math.roundToInt
 
 private const val MINUTE_MS = 60_000L
 private const val CANVAS_RATIO = 9f / 16f
-private const val REST_LUMA_CAP = 0.4f
-private const val FADE_START = 0.35f
-private const val FOCUS_VEIL = 0.12f
 private const val GEAR_SIZE = 0.4f
 private const val GEAR_RING = 0.62f
 private const val GEAR_HUB = 0.22f
 private const val GEAR_TEETH = 8
 private const val GEAR_TOOTH = 0.3f
-private val LEFT_CENTER = TransformOrigin(0f, 0.5f)
+
+/** Icons darker than this (mean luminance 0..1) get the light rim on focus. */
+private const val DARK_ICON = 0.35f
 
 private fun geometry() =
     GridGeometry(
-        gridTop = Tokens.Layout.shelfHeight,
+        gridTop = Metrics.gridTop,
         tileH = Metrics.appH,
         rowGap = Tokens.Layout.rowGap,
         safeTop = Tokens.Layout.safeY,
         safeBottom = Tokens.Layout.maxWidth * CANVAS_RATIO - Tokens.Layout.safeY,
+        screenBottom = Tokens.Layout.maxWidth * CANVAS_RATIO,
         overhang = Metrics.appOverhang,
         labelSlot = Metrics.appLabelSlot,
     )
@@ -81,112 +82,105 @@ private fun geometry() =
 fun HomeScreen(state: HomeState) {
     ProvideScale {
         val s = LocalScale.current
+        val g = remember { geometry() }
+        val dockShape = RoundedCornerShape(s.dp(Tokens.Radius.xl))
+        val cols = Tokens.Layout.columns
+        val rowCount = (state.tiles.size + cols - 1) / cols
+        val row = state.focus.index / cols
+        val unit = s.px(1f)
+        val targetCanvas = GridScroll.scroll(row, rowCount, g)
+        val scroll = remember { Animatable(targetCanvas * unit) }
+        var shownRows by remember {
+            mutableStateOf(GridScroll.visibleRows(targetCanvas, rowCount, g))
+        }
+        LaunchedEffect(targetCanvas, rowCount, row) {
+            val next = GridScroll.visibleRows(targetCanvas, rowCount, g)
+            shownRows =
+                minOf(shownRows.first, next.first, row)..maxOf(shownRows.last, next.last, row)
+            scroll.animateTo(
+                targetCanvas * unit,
+                tween(Tokens.Motion.normal, easing = Tokens.Motion.standardEasing),
+            )
+            shownRows = next
+        }
+        // 1 while the focus is in the first row or the cards, 0 once the grid has scrolled: the
+        // art then crossfades to its blurred, darkened copy and title and cards leave.
+        val topAlpha by
+            animateFloatAsState(
+                if (targetCanvas == 0f) 1f else 0f,
+                tween(Tokens.Motion.normal, easing = Tokens.Motion.standardEasing),
+                label = "top",
+            )
+        val item = state.heroItem
+        val hero =
+            rememberHero(
+                primary = item?.artUri?.let { ImageSrc.Uri(it) },
+                fallback = (state.shelfTile as? Tile.App)?.app?.component?.let { ImageSrc.App(it) },
+            )
+
         Box(Modifier.fillMaxSize()) {
-            BackdropLayer(backdropSource(state))
+            Background(hero) { topAlpha }
 
-            val g = remember { geometry() }
-            val cols = Tokens.Layout.columns
-            val rowCount = (state.tiles.size + cols - 1) / cols
-            val row = state.focus.index / cols
-            val unit = s.px(1f)
-            val targetCanvas = GridScroll.scroll(row, rowCount, g)
-            val scroll = remember { Animatable(targetCanvas * unit) }
-            var shownRows by remember {
-                mutableStateOf(GridScroll.visibleRows(targetCanvas, rowCount, g))
-            }
-            LaunchedEffect(targetCanvas, rowCount, row) {
-                val next = GridScroll.visibleRows(targetCanvas, rowCount, g)
-                shownRows =
-                    minOf(shownRows.first, next.first, row)..maxOf(shownRows.last, next.last, row)
-                scroll.animateTo(
-                    targetCanvas * unit,
-                    tween(Tokens.Motion.normal, easing = Tokens.Motion.standardEasing),
-                )
-                shownRows = next
-            }
-            // The shelf and the clock leave while the grid is scrolled (they would collide with
-            // it).
-            val atTop = targetCanvas == 0f
-            val topAlpha by
-                animateFloatAsState(
-                    if (atTop) 1f else 0f,
-                    tween(Tokens.Motion.normal, easing = Tokens.Motion.standardEasing),
-                    label = "top",
-                )
-
-            // The band is drawn behind the scrolling content (not as a sized child, which the
-            // screen constraints would cut off), so it keeps covering the screen while scrolled.
-            val feather = Tokens.Space.s12
-            val bandH = rowCount * g.pitch + Tokens.Layout.maxWidth
+            // The dock panel is its own layer that only translates with the grid scroll, so its
+            // display list is not redrawn while the grid scrolls (the glass moves with its row).
+            // The rounded clip is the layer's own (a fast analytic one), not a path clip.
             Box(
-                Modifier.fillMaxSize()
-                    .graphicsLayer { translationY = -scroll.value }
-                    .drawBehind {
-                        // Glass band bleeding to the screen edges: feathered top, no bottom edge,
-                        // one gradient rect and no layer.
-                        val top = s.px(g.gridTop - feather)
-                        val clear = Tokens.Palette.glass.copy(alpha = 0f)
-                        drawRect(
-                            Brush.verticalGradient(
-                                0f to clear,
-                                feather / bandH to Tokens.Palette.glass,
-                                1f to Tokens.Palette.glass,
-                                startY = top,
-                                endY = top + s.px(bandH),
-                            ),
-                            topLeft = Offset(0f, top),
-                            size = Size(size.width, s.px(bandH)),
-                        )
-                    }
-            ) {
-                Box(
-                    Modifier.fillMaxWidth().height(s.dp(Tokens.Layout.shelfHeight)).graphicsLayer {
-                        alpha = topAlpha
+                Modifier.offset { IntOffset(s.px(Tokens.Layout.dockInsetX).roundToInt(), 0) }
+                    .offset { IntOffset(0, s.px(Tokens.Layout.dockTop).roundToInt()) }
+                    .size(s.dp(Metrics.dockW), s.dp(Metrics.dockH))
+                    .graphicsLayer {
+                        translationY = -scroll.value
+                        // Scrolled away from the first row the panel settles back (alpha only, so
+                        // its display list is not redrawn).
+                        alpha = lerp(DOCK_SCROLLED_ALPHA, 1f, topAlpha)
                         compositingStrategy = CompositingStrategy.ModulateAlpha
+                        shape = dockShape
+                        clip = true
                     }
-                ) {
-                    Shelf(state)
-                }
+                    .drawBehind { drawDock(s, hero) }
+            )
+            Box(Modifier.fillMaxSize().graphicsLayer { translationY = -scroll.value }) {
                 Grid(state, shownRows, g) { top ->
                     GridScroll.edgeAlpha(top - scroll.value / unit, g)
                 }
             }
 
-            Clock(
-                Modifier.graphicsLayer {
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
                     alpha = topAlpha
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
-            )
+            ) {
+                Shelf(state)
+            }
+            Clock()
             if (state.screen == Screen.SETTINGS) SettingsPanel(state)
         }
     }
 }
 
-/** Art behind everything: the first Continue Watching card of the shelf app, else its banner. */
-private fun backdropSource(state: HomeState): ImageSrc? {
-    val tile = state.shelfTile
-    val card = state.cardsFor(tile).firstOrNull() as? ShelfCard.Content
-    card?.item?.artUri?.let {
-        return ImageSrc.Uri(it)
-    }
-    return (tile as? Tile.App)?.app?.component?.let { ImageSrc.App(it) }
-}
+// ---- full-bleed art ---------------------------------------------------------------------------
 
 /**
- * Draws the previous and the current backdrop with paint alpha (no offscreen layer, which would
- * cost a full-screen GPU buffer). The scrim is baked into the bitmaps.
+ * One art source ready to draw: [full] sharp (or the light blur for banners), plus blurred copies.
  */
-@Composable
-private fun BackdropLayer(src: ImageSrc?) {
-    var current by remember {
-        mutableStateOf<ImageBitmap?>(src?.let { Backdrop.peek(it)?.asImageBitmap() })
-    }
-    var previous by remember { mutableStateOf<ImageBitmap?>(null) }
-    val mix = remember { Animatable(1f) }
-    LaunchedEffect(src) {
-        val next = src?.let { Backdrop.get(it)?.asImageBitmap() }
-        if (next === current) return@LaunchedEffect
+private class Art(
+    val key: String,
+    val full: ImageBitmap,
+    val frost: ImageBitmap,
+    val dark: ImageBitmap,
+)
+
+/** Current and previous art with the crossfade between them: at most two are alive. */
+@Stable
+private class Hero(initial: Art?) {
+    var current by mutableStateOf(initial)
+    var previous by mutableStateOf<Art?>(null)
+    val mix = Animatable(1f)
+
+    suspend fun show(next: Art?) {
+        // Nothing to show (the Settings tile): the last art stays.
+        if (next == null || next.key == current?.key) return
         previous = current
         current = next
         mix.snapTo(0f)
@@ -196,30 +190,99 @@ private fun BackdropLayer(src: ImageSrc?) {
         )
         previous = null
     }
+}
+
+private fun artOf(key: String, full: android.graphics.Bitmap, e: Backdrop.Entry?) =
+    Art(
+        key,
+        full.asImageBitmap(),
+        (e?.frost ?: full).asImageBitmap(),
+        (e?.dark ?: full).asImageBitmap(),
+    )
+
+private fun peekArt(src: ImageSrc?): Art? =
+    when (src) {
+        is ImageSrc.Uri -> ImageLoader.peekHero(src)?.let { artOf(src.key, it, Backdrop.peek(src)) }
+        is ImageSrc.App -> Backdrop.peek(src)?.let { artOf(src.key, it.frost, it) }
+        null -> null
+    }
+
+private suspend fun loadArt(src: ImageSrc?): Art? =
+    when (src) {
+        is ImageSrc.Uri -> ImageLoader.loadHero(src)?.let { artOf(src.key, it, Backdrop.peek(src)) }
+        is ImageSrc.App -> Backdrop.get(src)?.let { artOf(src.key, it.frost, it) }
+        null -> null
+    }
+
+/** The art for [primary] (a content image), else [fallback] (the app's banner, blurred). */
+@Composable
+private fun rememberHero(primary: ImageSrc?, fallback: ImageSrc?): Hero {
+    val hero = remember { Hero(peekArt(primary) ?: peekArt(fallback)) }
+    LaunchedEffect(primary, fallback) { hero.show(loadArt(primary) ?: loadArt(fallback)) }
+    return hero
+}
+
+/**
+ * The art fills the screen: sharp and at full colour. Its legibility gradients (lower part, behind
+ * the title) are baked into the pixels ([dev.ponytojas.couch.core.Shade]). Previous and current art
+ * crossfade with paint alpha (no offscreen layer); [topAlpha] fades the darkened blurred copy in
+ * when the grid scrolls.
+ */
+@Composable
+private fun Background(hero: Hero, topAlpha: () -> Float) {
     Canvas(Modifier.fillMaxSize()) {
         val dst = IntSize(size.width.roundToInt(), size.height.roundToInt())
-        if (current == null) drawRect(Tokens.Palette.bg)
-        previous?.let { drawImage(it, dstSize = dst) }
-        current?.let { drawImage(it, dstSize = dst, alpha = mix.value) }
-        // One long soft fade into the page background at the shelf boundary (no stripe, no layer).
-        val shelfEnd = size.width * Tokens.Layout.shelfHeight / Tokens.Layout.maxWidth
-        drawRect(
-            Brush.verticalGradient(
-                0f to Color.Transparent,
-                FADE_START to Color.Transparent,
-                1f to Tokens.Palette.bg,
-                startY = 0f,
-                endY = shelfEnd,
-            ),
-            size = Size(size.width, shelfEnd),
-        )
-        drawRect(
-            Tokens.Palette.bg,
-            topLeft = Offset(0f, shelfEnd),
-            size = Size(size.width, size.height - shelfEnd),
-        )
+        if (hero.previous == null) drawRect(Tokens.Palette.bg)
+        hero.previous?.let { drawImage(it.full, dstSize = dst) }
+        hero.current?.let { drawImage(it.full, dstSize = dst, alpha = hero.mix.value) }
+        val blurred = 1f - topAlpha()
+        if (blurred > 0f) hero.current?.let { drawImage(it.dark, dstSize = dst, alpha = blurred) }
     }
 }
+
+/**
+ * The dock: one rounded glass slab behind the first row. Glass = a pre-blurred tiny copy of the art
+ * (drawn in screen space, so it is in register while the focus is in the first row) under the glass
+ * token, and a hairline rim that is brightest on the top edge. No live blur, no offscreen layer.
+ */
+private fun DrawScope.drawDock(s: Scale, hero: Hero) {
+    val r = s.px(Tokens.Radius.xl)
+    val rim = s.px(Tokens.Border.thin)
+    // The frost is the whole-screen blurred art drawn in screen space (the panel's origin is
+    // shifted back), so it is in register with the art around the panel; the layer clips it.
+    hero.current?.let {
+        drawImage(
+            it.frost,
+            dstOffset =
+                IntOffset(
+                    -s.px(Tokens.Layout.dockInsetX).roundToInt(),
+                    -s.px(Tokens.Layout.dockTop).roundToInt(),
+                ),
+            dstSize =
+                IntSize(
+                    (size.width + 2 * s.px(Tokens.Layout.dockInsetX)).roundToInt(),
+                    (size.width + 2 * s.px(Tokens.Layout.dockInsetX)).roundToInt() * 9 / 16,
+                ),
+        )
+    }
+    drawRect(Tokens.Palette.glass)
+    val edge = Tokens.Palette.glassEdge
+    drawRoundRect(
+        Brush.verticalGradient(
+            0f to edge,
+            1f to edge.copy(alpha = edge.alpha * RIM_BOTTOM),
+        ),
+        topLeft = Offset(rim / 2f, rim / 2f),
+        size = Size(size.width - rim, size.height - rim),
+        cornerRadius = CornerRadius(r - rim / 2f),
+        style = Stroke(rim),
+    )
+}
+
+private const val RIM_BOTTOM = 0.25f
+private const val DOCK_SCROLLED_ALPHA = 0.5f
+
+// ---- grid -------------------------------------------------------------------------------------
 
 @Composable
 private fun Grid(
@@ -240,13 +303,11 @@ private fun Grid(
                     tile = tile,
                     x =
                         s.px(
-                            Tokens.Layout.safeX +
-                                (i % cols) * (Metrics.appW + Tokens.Layout.tileGap)
+                            Metrics.gridLeft + (i % cols) * (Metrics.appW + Tokens.Layout.tileGap)
                         ),
                     y = s.px(rowTop),
                     focused = state.focus.zone == Zone.GRID && state.focus.index == i,
-                    editing = state.editing,
-                    firstColumn = i % cols == 0,
+                    named = r > 0,
                     fade = { edge(rowTop) },
                 )
             }
@@ -260,14 +321,14 @@ private fun GridTile(
     x: Float,
     y: Float,
     focused: Boolean,
-    editing: Boolean,
-    firstColumn: Boolean,
+    named: Boolean,
     fade: () -> Float,
 ) {
     val s = LocalScale.current
     val w = Metrics.appW
     val h = Metrics.appH
     val p = focusProgress(focused)
+    val radius = s.px(Tokens.Radius.md)
     val shape = RoundedCornerShape(s.dp(Tokens.Radius.md))
     val src = (tile as? Tile.App)?.app?.component?.let { ImageSrc.App(it) }
     val bmp = src?.let {
@@ -277,46 +338,29 @@ private fun GridTile(
             s.pxInt(h * Tokens.Motion.focusScale),
         )
     }
-    // Luminance-aware rest brightness: bright banners are dimmed more, so none outshines the
-    // focused tile. The tile body itself stays opaque; only the banner art is dimmed.
-    val luma = src?.let { Backdrop.luminance(it) }
-    val dim = restBrightness(luma)
-    // Dark banners also get lighter when focused (a neutral veil), so their lift reads as
-    // luminance and not only as a shadow on a dark band.
-    val veil = focusVeil(luma)
+    // Dark icons get the light rim on focus so their edge reads; light ones do not need it.
+    val dark = (src?.let { Backdrop.luminance(it) } ?: 0f) < DARK_ICON
     Box(
         Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }
             .size(s.dp(w), s.dp(h))
-            .lift(
-                p,
-                s,
-                shape,
-                // Edit mode: every tile but the moving one sits further back.
-                rest = if (editing) Tokens.Layout.restDim else 1f,
-                origin = if (firstColumn) LEFT_CENTER else TransformOrigin.Center,
-                fade = fade,
-            )
+            .lift(p, s, shape, fade = fade)
     ) {
-        // Body: opaque raised surface at rest, one neutral step brighter on focus (so a dark
-        // tile's lift also reads as luminance), then the banner on top.
+        // Full colour at rest and in focus: only size, shadow and sheen change.
         Canvas(Modifier.fillMaxSize()) {
-            drawRect(colorLerp(Tokens.Palette.surfaceRaised, Tokens.Palette.borderStrong, p.value))
+            drawRect(Tokens.Palette.surfaceRaised)
             bmp?.let {
                 drawImage(
                     it,
                     dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
                 )
             }
-            // Rest dim multiplies towards black (never towards the dark background, which would
-            // turn light banners flat grey).
-            if (p.value < 1f) drawRect(Tokens.Palette.bg, alpha = 1f - lerp(dim, 1f, p.value))
-            if (bmp != null && veil > 0f && p.value > 0f) {
-                drawRect(Tokens.Palette.text, alpha = veil * p.value)
-            }
+            drawFocusSheen(p.value)
+            if (dark) drawFocusRim(p.value, s, radius)
         }
         if (tile == Tile.Settings) Gear()
     }
-    if (focused) {
+    // Only rows 2 and below name the focused icon; the first row is named by the shelf title.
+    if (focused && named) {
         val label =
             when (tile) {
                 is Tile.App -> tile.app.label
@@ -326,8 +370,6 @@ private fun GridTile(
         LaunchedEffect(Unit) {
             a.animateTo(1f, tween(Tokens.Motion.fast, easing = Tokens.Motion.standardEasing))
         }
-        // The first column scales from its left edge: centre the label on the lifted bounds.
-        val labelW = if (firstColumn) w * Tokens.Motion.focusScale else w
         Box(
             Modifier.offset {
                     IntOffset(
@@ -335,31 +377,13 @@ private fun GridTile(
                         (y + s.px(h + Metrics.appOverhang + Tokens.Space.s3)).roundToInt(),
                     )
                 }
-                .width(s.dp(labelW))
+                .width(s.dp(w))
                 .graphicsLayer { alpha = a.value * fade() },
             contentAlignment = Alignment.TopCenter,
         ) {
             CText(label, Tokens.Type.sm, Tokens.Palette.text, align = TextAlign.Center)
         }
     }
-}
-
-/** Strength 0..[FOCUS_VEIL] of the focus veil: full for black banners, none at the rest cap. */
-private fun focusVeil(luma: Float?): Float {
-    val cap = REST_LUMA_CAP * Tokens.Layout.restDim
-    if (luma == null || luma >= cap) return 0f
-    return (cap - luma) / cap * FOCUS_VEIL
-}
-
-/**
- * Rest brightness (multiplier towards black) of a banner with mean luminance [luma]: at most
- * restDim, and low enough that the displayed luminance does not exceed [REST_LUMA_CAP] x restDim
- * (bright banners are dimmed more, so none outshines the focused tile).
- */
-private fun restBrightness(luma: Float?): Float {
-    val rest = Tokens.Layout.restDim
-    if (luma == null || luma <= 0f) return rest
-    return (rest * REST_LUMA_CAP / luma).coerceIn(rest * rest * rest, rest)
 }
 
 /** The Settings tile: one gear glyph, its name only appears in the focus label. */
@@ -387,8 +411,9 @@ private fun Gear() {
     }
 }
 
+/** The clock: a small glass pill top-right (glass token, full radius, hairline rim). */
 @Composable
-private fun Clock(modifier: Modifier) {
+private fun Clock() {
     val s = LocalScale.current
     val context = LocalContext.current
     var now by remember { mutableStateOf("") }
@@ -399,12 +424,18 @@ private fun Clock(modifier: Modifier) {
             kotlinx.coroutines.delay(MINUTE_MS - System.currentTimeMillis() % MINUTE_MS)
         }
     }
+    val pill = RoundedCornerShape(s.dp(Tokens.Radius.full))
     Box(
-        modifier
-            .fillMaxSize()
+        Modifier.fillMaxSize()
             .padding(end = s.dp(Tokens.Layout.safeX), top = s.dp(Tokens.Layout.safeY)),
         contentAlignment = Alignment.TopEnd,
     ) {
-        CText(now, Tokens.Type.lg, Tokens.Palette.textMuted)
+        Box(
+            Modifier.background(Tokens.Palette.glass, pill)
+                .border(s.dp(Tokens.Border.thin), Tokens.Palette.glassEdge, pill)
+                .padding(horizontal = s.dp(Tokens.Space.s6), vertical = s.dp(Tokens.Space.s2))
+        ) {
+            CText(now, Tokens.Type.sm, Tokens.Palette.text, weight = Tokens.Type.weight_medium)
+        }
     }
 }
