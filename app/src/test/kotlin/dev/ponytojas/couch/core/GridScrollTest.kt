@@ -5,39 +5,44 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GridScrollTest {
-    private val g = GridGeometry(512f, 180f, 80f, 60f, 1020f, 9f, 52f)
+    // Dock layout: first row at 830 (dock top 790 + padding 40), 142 px icons, 72 px row gap.
+    private val g = GridGeometry(830f, 142f, 72f, 50f, 1030f, 1080f, 14f, 58f)
 
     @Test
-    fun firstRowsDoNotScroll() {
-        assertEquals(2, GridScroll.unscrolledRows(g))
+    fun firstRowDoesNotScrollAndSecondRowPeeks() {
+        assertEquals(1, GridScroll.unscrolledRows(g))
         assertEquals(0f, GridScroll.scroll(0, 6, g), 0.01f)
-        assertEquals(0f, GridScroll.scroll(1, 6, g), 0.01f)
+        // Row 1 starts at 1044: it shows (peeks) at the bottom edge, row 2 is off screen.
         assertEquals(0..1, GridScroll.visibleRows(0f, 6, g))
+        assertEquals(0..0, GridScroll.visibleRows(0f, 1, g))
     }
 
     @Test
     fun scrollPutsPreviousRowAtTopOfSafeArea() {
         val s = GridScroll.scroll(3, 8, g)
-        assertEquals(69f, GridScroll.rowTop(2, s, g), 0.01f)
-        assertEquals(329f, GridScroll.rowTop(3, s, g), 0.01f)
+        assertEquals(64f, GridScroll.rowTop(2, s, g), 0.01f)
+        assertEquals(278f, GridScroll.rowTop(3, s, g), 0.01f)
     }
 
     @Test
-    fun visibleRowsStayInsideSafeArea() {
+    fun focusedRowAndItsLabelStayInsideSafeArea() {
         for (rows in 1..9) {
             for (row in 0 until rows) {
                 val s = GridScroll.scroll(row, rows, g)
                 val vis = GridScroll.visibleRows(s, rows, g)
                 assertTrue("row $row of $rows not visible", row in vis)
-                for (r in vis) {
-                    val top = GridScroll.rowTop(r, s, g)
-                    assertTrue("row $r top $top", top >= g.safeTop)
-                    assertTrue("row $r bottom", top + g.rowExtent <= g.safeBottom)
-                }
-                // the focus label slot of the focused row stays inside too
-                assertTrue(GridScroll.rowTop(row, s, g) + g.rowExtent <= g.safeBottom + 0.5f)
+                val top = GridScroll.rowTop(row, s, g)
+                assertTrue("row $row top $top", top >= g.safeTop)
+                assertTrue("row $row bottom", top + g.rowExtent <= g.safeBottom + 0.5f)
             }
         }
+    }
+
+    @Test
+    fun twoRowsScrollTheDockRowUpByOneRow() {
+        val s = GridScroll.scroll(1, 2, g)
+        assertEquals(g.safeBottom, GridScroll.rowTop(1, s, g) + g.rowExtent, 0.01f)
+        assertEquals(830f - s, GridScroll.rowTop(0, s, g), 0.01f)
     }
 
     @Test
@@ -49,11 +54,10 @@ class GridScrollTest {
     }
 
     @Test
-    fun edgeAlphaFadesOutsideSafeArea() {
+    fun edgeAlphaFadesAboveSafeAreaOnly() {
         assertEquals(1f, GridScroll.edgeAlpha(60f, g), 0.01f)
-        assertEquals(1f, GridScroll.edgeAlpha(840f, g), 0.01f)
-        assertEquals(0f, GridScroll.edgeAlpha(-30f, g), 0.01f)
-        assertEquals(0f, GridScroll.edgeAlpha(930f, g), 0.01f)
-        assertEquals(0.5f, GridScroll.edgeAlpha(15f, g), 0.01f)
+        assertEquals(1f, GridScroll.edgeAlpha(1044f, g), 0.01f)
+        assertEquals(0f, GridScroll.edgeAlpha(-93f, g), 0.01f)
+        assertEquals(0.5f, GridScroll.edgeAlpha(-57f, g), 0.01f)
     }
 }

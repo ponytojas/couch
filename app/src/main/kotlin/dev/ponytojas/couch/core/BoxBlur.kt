@@ -33,9 +33,9 @@ object BoxBlur {
 
     /**
      * Maps every pixel's luminance l (0..1) to [floor] + l x ([cap] - [floor]) exactly, keeping
-     * [CHROMA] of its colour difference (so near-black pixels cannot turn into saturated dots).
+     * [chroma] of its colour difference (so near-black pixels cannot turn into saturated dots).
      */
-    fun compressLuma(px: IntArray, floor: Float, cap: Float) {
+    fun compressLuma(px: IntArray, floor: Float, cap: Float, chroma: Float = CHROMA) {
         for (i in px.indices) {
             val c = px[i]
             val r = (c shr 16 and 0xFF) / 255f
@@ -47,7 +47,7 @@ object BoxBlur {
             // offset and show as
             // bright dots: bound the offset so every channel stays within [0, 2 * target].
             val dev = maxOf(abs(r - l), abs(g - l), abs(b - l))
-            val k = if (dev > 0f) minOf(CHROMA, target / dev) else 0f
+            val k = if (dev > 0f) minOf(chroma, target / dev) else 0f
             fun ch(v: Float) = ((target + (v - l) * k) * 255f + 0.5f).toInt().coerceIn(0, 255)
             px[i] = (0xFF shl 24) or (ch(r) shl 16) or (ch(g) shl 8) or ch(b)
         }

@@ -1,0 +1,47 @@
+package dev.ponytojas.couch.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ShadeTest {
+    private val ax = 94f / 1920f
+    private val ay = 50f / 1920f
+
+    @Test
+    fun middleOfPictureIsUntouched() {
+        assertEquals(0f, Shade.alpha(1500, 300, 1920, 1080, ax, ay), 0.001f)
+    }
+
+    @Test
+    fun bottomGetsDarkerTowardsTheEdge() {
+        val mid = Shade.alpha(960, 800, 1920, 1080, ax, ay)
+        val low = Shade.alpha(960, 1079, 1920, 1080, ax, ay)
+        assertTrue(mid > 0.45f && mid < 0.6f)
+        assertEquals(Shade.BOTTOM_ALPHA, low, 0.01f)
+    }
+
+    @Test
+    fun titleCornerIsDarkestAtTheAnchorAndFadesOut() {
+        val at = Shade.alpha(94, 50, 1920, 1080, ax, ay)
+        val far = Shade.alpha(1200, 50, 1920, 1080, ax, ay)
+        assertEquals(Shade.TITLE_ALPHA, at, 0.01f)
+        assertEquals(0f, far, 0.001f)
+    }
+
+    @Test
+    fun rowBlendsTowardsTheBackground() {
+        val px = IntArray(4) { 0xFFFFFFFF.toInt() }
+        Shade.row(
+            px,
+            y = 1079,
+            w = 4,
+            h = 1080,
+            bg = 0xFF000000.toInt(),
+            anchorX = 0f,
+            anchorY = 0f,
+        )
+        val r = px[3] shr 16 and 0xFF
+        assertEquals(26f, r.toFloat(), 2f)
+    }
+}

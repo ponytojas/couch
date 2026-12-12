@@ -15,6 +15,7 @@ import androidx.core.graphics.createBitmap
 import androidx.core.net.toUri
 import dev.ponytojas.couch.core.CacheFile
 import dev.ponytojas.couch.core.DiskTrim
+import dev.ponytojas.couch.core.Shade
 import dev.ponytojas.couch.gen.Tokens
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -59,6 +60,11 @@ object ImageLoader {
     private const val READ_TIMEOUT_MS = 10_000
     private const val TRIM_EVERY = 16
 
+    /** Full-bleed art: decoded at 1280x720 RGB_565 and scaled up on screen. */
+    private const val HERO_W = 1280
+    private const val HERO_H = 720
+    private const val HERO_ENTRIES = 2
+
     private lateinit var appContext: Context
     private lateinit var diskDir: File
     private val writes = AtomicInteger()
@@ -67,6 +73,9 @@ object ImageLoader {
         object : LruCache<String, Bitmap>(MEMORY_CAP) {
             override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
         }
+
+    /** At most two full-bleed bitmaps stay alive (the crossfade pair). */
+    private val heroes = LruCache<String, Bitmap>(HERO_ENTRIES)
 
     private val dispatcher =
         Executors.newFixedThreadPool(3) { r ->
@@ -114,11 +123,92 @@ object ImageLoader {
         }
     }
 
+    fun peekHero(src: ImageSrc.Uri): Bitmap? = heroes.get(src.key)
+
+    /**
+     * Full-bleed art for [src]: centre-cropped to 16:9, 1280x720 RGB_565 (about 1.8 MB), cached on
+     * disk as already-cropped WebP. Also feeds the blurred copies, so the art is fetched once.
+     */
+    suspend fun loadHero(src: ImageSrc.Uri): Bitmap? {
+        peekHero(src)?.let {
+            return it
+        }
+        return withContext(dispatcher) {
+            try {
+                val file = File(diskDir, hash("hero2:" + memKey(src, HERO_W, HERO_H)))
+                var soft: Bitmap? = null
+                if (file.exists()) {
+                    soft = BitmapFactory.decodeFile(file.path, heroOptions(1))
+                    if (soft != null) file.setLastModified(System.currentTimeMillis())
+                    else file.delete()
+                }
+                if (soft == null) {
+                    val bytes = fetch(src.uri) ?: return@withContext null
+                    currentCoroutineContext().ensureActive()
+                    soft = decodeHero(bytes)?.also { shadeHero(it) } ?: return@withContext null
+                    writeDisk(file, soft)
+                }
+                Backdrop.offer(src, soft, shaded = true)
+                val out = toHardware(soft)
+                heroes.put(src.key, out)
+                out
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+
+    /** Bakes the legibility gradients into the art, row by row (see [Shade]). */
+    private fun shadeHero(bmp: Bitmap) {
+        val row = IntArray(HERO_W)
+        val bg = Tokens.Palette.bg.toArgb()
+        for (y in 0 until HERO_H) {
+            bmp.getPixels(row, 0, HERO_W, 0, y, HERO_W, 1)
+            Shade.row(row, y, HERO_W, HERO_H, bg, Backdrop.ANCHOR_X, Backdrop.ANCHOR_Y)
+            bmp.setPixels(row, 0, HERO_W, 0, y, HERO_W, 1)
+        }
+    }
+
+    private fun heroOptions(sample: Int) =
+        BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+
+    private fun decodeHero(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (
+            bounds.outWidth / (sample * 2) >= HERO_W && bounds.outHeight / (sample * 2) >= HERO_H
+        ) sample *= 2
+        val raw =
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, heroOptions(sample)) ?: return null
+        val out = createBitmap(HERO_W, HERO_H, Bitmap.Config.RGB_565)
+        // Centre crop to 16:9.
+        val wantW = minOf(raw.width, raw.height * HERO_W / HERO_H)
+        val wantH = minOf(raw.height, raw.width * HERO_H / HERO_W)
+        val left = (raw.width - wantW) / 2
+        val top = (raw.height - wantH) / 2
+        Canvas(out)
+            .drawBitmap(
+                raw,
+                android.graphics.Rect(left, top, left + wantW, top + wantH),
+                android.graphics.Rect(0, 0, HERO_W, HERO_H),
+                android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG),
+            )
+        raw.recycle()
+        return out
+    }
+
     /** UI hidden: keep a quarter of the cache; background or worse: drop everything. */
     fun onTrimMemory(level: Int) {
         when {
             level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
                 memory.evictAll()
+                heroes.evictAll()
                 Backdrop.trim()
             }
             level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ->

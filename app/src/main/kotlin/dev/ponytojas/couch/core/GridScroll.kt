@@ -13,7 +13,9 @@ class GridGeometry(
     val rowGap: Float,
     val safeTop: Float,
     val safeBottom: Float,
-    /** How far the focused tile grows past its box (scale 1.1 on a 180 px tile: 9 px). */
+    /** Bottom edge of the screen: rows peek in from here until the focus moves to them. */
+    val screenBottom: Float,
+    /** How far the focused tile grows past its box (scale 1.2 on a 142 px tile: 14 px). */
     val overhang: Float,
     /** Space under a tile that its focus label needs (overhang + gap + text line). */
     val labelSlot: Float,
@@ -27,9 +29,9 @@ class GridGeometry(
 }
 
 /**
- * Scrolls the grid by whole rows and keeps every visible row inside the safe area. The focused row
- * sits second from the top when scrolled (one row of context above); the scroll stops once the last
- * row (with its label) ends at the bottom of the safe area, so the last rows sit low.
+ * Scrolls the grid by whole rows. The focused row sits second from the top when scrolled (one row
+ * of context above); the scroll stops once the last row (with its label) ends at the bottom of the
+ * safe area, so the last rows sit low.
  */
 object GridScroll {
     /** Rows that fit under the shelf without scrolling. */
@@ -47,22 +49,26 @@ object GridScroll {
     /** Top of [row] on screen at the given [scroll]. */
     fun rowTop(row: Int, scroll: Float, g: GridGeometry): Float = g.gridTop + row * g.pitch - scroll
 
-    /** Rows whose tile and focus label lie fully inside the safe area at [scroll]. */
+    /**
+     * Rows to draw at [scroll]: every row that shows on screen. A row peeks in from the bottom edge
+     * (the second row under the dock) and fades out over half a tile above the safe area.
+     */
     fun visibleRows(scroll: Float, rowCount: Int, g: GridGeometry): IntRange {
         val rows =
             (0 until rowCount).filter {
                 val top = rowTop(it, scroll, g)
-                top >= g.safeTop - EPS && top + g.rowExtent <= g.safeBottom + EPS
+                top < g.screenBottom && top + g.tileH > g.safeTop - g.tileH / 2f + EPS
             }
         return if (rows.isEmpty()) IntRange.EMPTY else rows.first()..rows.last()
     }
 
-    /** Opacity 0..1 for a tile at [top]: fades over half a tile height outside the safe area. */
+    /**
+     * Opacity 0..1 for a tile at [top]: fades over half a tile height above the safe area. Nothing
+     * fades at the bottom: rows peek from the screen edge.
+     */
     fun edgeAlpha(top: Float, g: GridGeometry): Float {
         val fade = g.tileH / 2f
-        val above = (top - (g.safeTop - fade)) / fade
-        val below = (g.safeBottom + fade - (top + g.tileH)) / fade
-        return min(above, below).coerceIn(0f, 1f)
+        return ((top + g.tileH - g.safeTop) / fade).coerceIn(0f, 1f)
     }
 
     private const val EPS = 0.5f
