@@ -121,6 +121,10 @@ abstract class GenerateTokens : DefaultTask() {
         @Suppress("UNCHECKED_CAST") val space = obj("space") as Map<String, String>
         space.forEach { (k, v) -> sb.appendLine("        const val s$k = ${px(v)}f") }
         sb.appendLine("    }")
+        sb.appendLine("    object Border {")
+        @Suppress("UNCHECKED_CAST") val border = obj("border") as Map<String, String>
+        border.forEach { (k, v) -> sb.appendLine("        const val ${name(k)} = ${px(v)}f") }
+        sb.appendLine("    }")
         sb.appendLine("    object Radius {")
         @Suppress("UNCHECKED_CAST") val radius = obj("radius") as Map<String, String>
         radius.forEach { (k, v) -> sb.appendLine("        const val ${name(k)} = ${px(v)}f") }
