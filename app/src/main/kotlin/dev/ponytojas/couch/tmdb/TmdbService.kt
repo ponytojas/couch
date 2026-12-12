@@ -1,0 +1,126 @@
+package dev.ponytojas.couch.tmdb
+
+import dev.ponytojas.couch.tmdb.Json.int
+import dev.ponytojas.couch.tmdb.Json.obj
+import dev.ponytojas.couch.tmdb.Json.str
+import java.io.IOException
+
+class HttpResponse(val code: Int, val body: String)
+
+/** One GET; throws [IOException] when the network is unreachable. [bearer] is a v4 token. */
+fun interface HttpGet {
+    fun get(url: String, bearer: String?): HttpResponse
+}
+
+enum class KeyState {
+    NONE,
+    VALID,
+    INVALID,
+    OFFLINE,
+}
+
+/**
+ * TMDB lookups behind the disk cache: fresh entries never touch the network, expired ones are
+ * refreshed and, when the network is down, served stale. Blocking; call from a worker thread. The
+ * key is only ever sent as `api_key` (v3) or a bearer header (v4 token) and never logged.
+ */
+class TmdbService(
+    private val http: HttpGet,
+    private val cache: TmdbCache,
+    private val key: () -> String?,
+) {
+    /** `/3/configuration`: the cheapest authenticated call. */
+    fun validate(): KeyState {
+        val k = key()?.takeIf { it.isNotBlank() } ?: return KeyState.NONE
+        return try {
+            val r = call(Tmdb.CONFIGURATION_PATH, k)
+            when {
+                r.code == HTTP_OK -> KeyState.VALID
+                r.code == HTTP_UNAUTHORIZED || r.code == HTTP_FORBIDDEN -> KeyState.INVALID
+                else -> KeyState.OFFLINE
+            }
+        } catch (_: IOException) {
+            KeyState.OFFLINE
+        }
+    }
+
+    /** The title behind [q], or null (no key, no match, nothing reachable). */
+    fun enrich(q: TmdbQuery): Enrichment? {
+        val k = key()?.takeIf { it.isNotBlank() } ?: return null
+        val qKey = "q:${q.type.path}|${Tmdb.normalize(q.title)}|${q.year}"
+        val hit = cache.fresh(qKey) ?: lookup(qKey, q, k) ?: return null
+        val id = hit.value.obj()?.get("id").int() ?: return null // a cached miss
+        return details(q.type, id, k)
+    }
+
+    /** Trending titles in Spain this week, with their details; empty without key or network. */
+    fun trending(): List<Enrichment> {
+        val k = key()?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val tKey = "trending"
+        val ids: List<Pair<MediaType, Int>> =
+            cache.fresh(tKey)?.value?.let { readIds(it) }
+                ?: run {
+                    val body = fetch(Tmdb.TRENDING_PATH, k)
+                    if (body != null) {
+                        val parsed = Tmdb.parseTrending(body)
+                        cache.write(
+                            tKey,
+                            parsed.map { mapOf("t" to it.first.path, "id" to it.second) },
+                        )
+                        parsed
+                    } else cache.read(tKey)?.value?.let { readIds(it) }.orEmpty()
+                }
+        return ids.mapNotNull { (type, id) -> details(type, id, k) }
+    }
+
+    private fun readIds(v: Any?): List<Pair<MediaType, Int>>? =
+        (v as? List<*>)?.mapNotNull { e ->
+            val o = e.obj() ?: return@mapNotNull null
+            val t = MediaType.of(o["t"].str()) ?: return@mapNotNull null
+            t to (o["id"].int() ?: return@mapNotNull null)
+        }
+
+    private fun lookup(qKey: String, q: TmdbQuery, k: String): Stored? {
+        val body = fetch(Tmdb.searchPath(q), k) ?: return cache.read(qKey)
+        val pick = Tmdb.pickMatch(Tmdb.parseSearch(q.type, body), q)
+        cache.write(qKey, if (pick != null) mapOf("id" to pick.id) else mapOf("miss" to true))
+        return cache.read(qKey)
+    }
+
+    private fun details(type: MediaType, id: Int, k: String): Enrichment? {
+        val dKey = "d:${type.path}:$id"
+        cache.fresh(dKey)?.let {
+            return Enrichment.fromMap(it.value.obj())
+        }
+        val body = fetch(Tmdb.detailsPath(type, id), k)
+        val parsed = body?.let { Tmdb.parseDetails(type, it) }
+        if (parsed != null) {
+            cache.write(dKey, parsed.toMap())
+            return parsed
+        }
+        return cache.read(dKey)?.let { Enrichment.fromMap(it.value.obj()) }
+    }
+
+    /** The body of a successful call, or null (offline or an error status). */
+    private fun fetch(path: String, k: String): String? =
+        try {
+            call(path, k).takeIf { it.code == HTTP_OK }?.body
+        } catch (_: IOException) {
+            null
+        }
+
+    private fun call(path: String, k: String): HttpResponse {
+        val bearer = k.takeIf { it.contains('.') }
+        val url =
+            Tmdb.HOST +
+                path +
+                if (bearer == null) (if ('?' in path) "&" else "?") + "api_key=$k" else ""
+        return http.get(url, bearer)
+    }
+
+    private companion object {
+        const val HTTP_OK = 200
+        const val HTTP_UNAUTHORIZED = 401
+        const val HTTP_FORBIDDEN = 403
+    }
+}

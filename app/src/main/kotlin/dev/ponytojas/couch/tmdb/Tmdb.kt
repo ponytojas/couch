@@ -1,0 +1,248 @@
+package dev.ponytojas.couch.tmdb
+
+import dev.ponytojas.couch.tmdb.Json.arr
+import dev.ponytojas.couch.tmdb.Json.int
+import dev.ponytojas.couch.tmdb.Json.num
+import dev.ponytojas.couch.tmdb.Json.obj
+import dev.ponytojas.couch.tmdb.Json.str
+import java.text.Normalizer
+
+enum class MediaType(val path: String) {
+    MOVIE("movie"),
+    TV("tv");
+
+    companion object {
+        fun of(path: String?) = entries.firstOrNull { it.path == path }
+    }
+}
+
+/** What to look up: the title (and year when known) of a Continue Watching item. */
+data class TmdbQuery(val title: String, val year: Int?, val type: MediaType)
+
+data class SearchHit(
+    val id: Int,
+    val title: String,
+    val originalTitle: String?,
+    val year: Int?,
+)
+
+/** Everything the hero and the recommendation cards need about one title. */
+data class Enrichment(
+    val id: Int,
+    val type: MediaType,
+    val title: String,
+    /** TMDB file path of the text-free backdrop (w1280), or null. */
+    val backdrop: String?,
+    /** TMDB file path of the title logo (PNG, w500), or null. */
+    val logo: String?,
+    val year: Int?,
+    val genre: String?,
+    val rating: Double?,
+    /** `watch/providers.results.ES.flatrate` provider ids. */
+    val providers: List<Int>,
+) {
+    /** "2019 · Drama · 8,1": year, first genre and rating, whatever is known. */
+    val metaLine: String?
+        get() =
+            listOfNotNull(
+                    year?.toString(),
+                    genre,
+                    rating?.let { "%.1f".format(it).replace('.', ',') },
+                )
+                .joinToString(" · ")
+                .ifEmpty { null }
+
+    fun toMap(): Map<String, Any?> =
+        mapOf(
+            "id" to id,
+            "type" to type.path,
+            "title" to title,
+            "backdrop" to backdrop,
+            "logo" to logo,
+            "year" to year,
+            "genre" to genre,
+            "rating" to rating,
+            "providers" to providers,
+        )
+
+    companion object {
+        fun fromMap(m: Map<String, Any?>?): Enrichment? {
+            m ?: return null
+            val id = m["id"].int() ?: return null
+            val type = MediaType.of(m["type"].str()) ?: return null
+            return Enrichment(
+                id,
+                type,
+                m["title"].str() ?: return null,
+                m["backdrop"].str(),
+                m["logo"].str(),
+                m["year"].int(),
+                m["genre"].str(),
+                m["rating"].num(),
+                m["providers"].arr().mapNotNull { it.int() },
+            )
+        }
+    }
+}
+
+private data class Image(
+    val path: String,
+    val lang: String?,
+    val width: Int,
+    val vote: Double,
+)
+
+object Tmdb {
+    const val HOST = "https://api.themoviedb.org"
+    const val IMAGES = "https://image.tmdb.org/t/p"
+    const val LANGUAGE = "es-ES"
+    const val REGION = "ES"
+    const val TRENDING_COUNT = 20
+
+    fun backdropUrl(path: String) = "$IMAGES/w1280$path"
+
+    fun logoUrl(path: String) = "$IMAGES/w500$path"
+
+    /** Card-sized backdrop (the row cards are 400 px wide, so 780 is plenty). */
+    fun cardUrl(path: String) = "$IMAGES/w780$path"
+
+    fun searchPath(q: TmdbQuery): String {
+        val year =
+            q.year?.let {
+                "&" + (if (q.type == MediaType.MOVIE) "year=" else "first_air_date_year=") + it
+            }
+        return "/3/search/${q.type.path}?language=$LANGUAGE&query=${encode(q.title)}${year.orEmpty()}"
+    }
+
+    fun detailsPath(type: MediaType, id: Int) =
+        "/3/${type.path}/$id?language=$LANGUAGE&append_to_response=images,watch/providers" +
+            "&include_image_language=null,es,en"
+
+    const val CONFIGURATION_PATH = "/3/configuration"
+    const val TRENDING_PATH = "/3/trending/all/week?language=$LANGUAGE"
+
+    private fun encode(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+
+    // ---- search -----------------------------------------------------------------------------
+
+    fun parseSearch(type: MediaType, body: String): List<SearchHit> =
+        Json.parse(body).obj()?.get("results").arr().mapNotNull { r ->
+            val o = r.obj() ?: return@mapNotNull null
+            SearchHit(
+                id = o["id"].int() ?: return@mapNotNull null,
+                title = (o["title"] ?: o["name"]).str() ?: return@mapNotNull null,
+                originalTitle = (o["original_title"] ?: o["original_name"]).str(),
+                year = yearOf((o["release_date"] ?: o["first_air_date"]).str()),
+            )
+        }
+
+    private fun yearOf(date: String?): Int? = date?.take(4)?.toIntOrNull()
+
+    fun normalize(s: String): String =
+        Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).filter { it.isLetterOrDigit() }
+
+    /**
+     * The hit that is the queried title: an exact (normalised) title match, preferring the year
+     * when known; failing that a title that contains or is contained by the query with the same
+     * year. A wrong picture is worse than none, so anything else is a miss.
+     */
+    fun pickMatch(hits: List<SearchHit>, q: TmdbQuery): SearchHit? {
+        val want = normalize(q.title)
+        if (want.isEmpty()) return null
+        val top = hits.take(MATCH_WINDOW)
+        fun named(h: SearchHit) =
+            normalize(h.title) == want || h.originalTitle?.let { normalize(it) } == want
+        val exact = top.filter { named(it) }
+        if (exact.isNotEmpty()) {
+            if (q.year == null) return exact.first()
+            return exact.firstOrNull { it.year != null && Math.abs(it.year - q.year) <= 1 }
+                ?: exact.firstOrNull { it.year == null }
+        }
+        if (q.year == null) return null
+        return top.firstOrNull { h ->
+            h.year == q.year &&
+                normalize(h.title).let { t -> t.contains(want) || want.contains(t) } &&
+                minOf(normalize(h.title).length, want.length) >= MIN_CONTAINED
+        }
+    }
+
+    private const val MATCH_WINDOW = 5
+    private const val MIN_CONTAINED = 4
+
+    // ---- details ----------------------------------------------------------------------------
+
+    private fun images(list: List<Any?>): List<Image> = list.mapNotNull { r ->
+        val o = r.obj() ?: return@mapNotNull null
+        Image(
+            path = o["file_path"].str() ?: return@mapNotNull null,
+            lang = o["iso_639_1"].str(),
+            width = o["width"].int() ?: 0,
+            vote = o["vote_average"].num() ?: 0.0,
+        )
+    }
+
+    private val BY_QUALITY = compareByDescending<Image> { it.vote }.thenByDescending { it.width }
+
+    /**
+     * The text-free backdrop: `iso_639_1 == null` first (best voted, then widest); the title's own
+     * default backdrop when there is none.
+     */
+    fun pickBackdrop(backdrops: List<Any?>, defaultPath: String?): String? =
+        images(backdrops).filter { it.lang == null }.minWithOrNull(BY_QUALITY)?.path ?: defaultPath
+
+    /** The title logo, PNG only: Spanish, then English, then any language, best voted first. */
+    fun pickLogo(logos: List<Any?>): String? {
+        val png = images(logos).filter { it.path.endsWith(".png", ignoreCase = true) }
+        for (lang in listOf("es", "en")) {
+            png.filter { it.lang == lang }
+                .minWithOrNull(BY_QUALITY)
+                ?.let {
+                    return it.path
+                }
+        }
+        return png.minWithOrNull(compareBy<Image> { it.lang == null }.then(BY_QUALITY))?.path
+    }
+
+    fun parseDetails(type: MediaType, body: String): Enrichment? {
+        val o = Json.parse(body).obj() ?: return null
+        val id = o["id"].int() ?: return null
+        val imgs = o["images"].obj()
+        val voteCount = o["vote_count"].int() ?: 0
+        val flat =
+            o["watch/providers"]
+                .obj()
+                ?.get("results")
+                .obj()
+                ?.get(REGION)
+                .obj()
+                ?.get("flatrate")
+                .arr()
+        return Enrichment(
+            id = id,
+            type = type,
+            title = (o["title"] ?: o["name"]).str() ?: return null,
+            backdrop = pickBackdrop(imgs?.get("backdrops").arr(), o["backdrop_path"].str()),
+            logo = pickLogo(imgs?.get("logos").arr()),
+            year = yearOf((o["release_date"] ?: o["first_air_date"]).str()),
+            genre = o["genres"].arr().firstNotNullOfOrNull { it.obj()?.get("name").str() },
+            rating = o["vote_average"].num()?.takeIf { voteCount > 0 && it > 0.0 },
+            providers = flat.mapNotNull { it.obj()?.get("provider_id").int() },
+        )
+    }
+
+    // ---- trending ---------------------------------------------------------------------------
+
+    /** Movies and series only, in TMDB's order, at most [TRENDING_COUNT]. */
+    fun parseTrending(body: String): List<Pair<MediaType, Int>> =
+        Json.parse(body)
+            .obj()
+            ?.get("results")
+            .arr()
+            .mapNotNull { r ->
+                val o = r.obj() ?: return@mapNotNull null
+                val type = MediaType.of(o["media_type"].str()) ?: return@mapNotNull null
+                val id = o["id"].int() ?: return@mapNotNull null
+                type to id
+            }
+            .take(TRENDING_COUNT)
+}

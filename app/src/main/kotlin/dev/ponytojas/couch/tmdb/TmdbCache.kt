@@ -1,0 +1,64 @@
+package dev.ponytojas.couch.tmdb
+
+import dev.ponytojas.couch.tmdb.Json.num
+import dev.ponytojas.couch.tmdb.Json.obj
+import java.io.File
+import java.security.MessageDigest
+
+/** One cached value and when it was stored. */
+class Stored(val savedAt: Long, val value: Any?)
+
+/**
+ * Disk cache with a time to live: one small JSON file per key. A miss (title not found) is stored
+ * like a hit so unmatched titles are not looked up again until the entry expires. [clock] is
+ * injectable for tests.
+ */
+class TmdbCache(
+    private val dir: File,
+    private val ttlMs: Long = TTL_MS,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    init {
+        dir.mkdirs()
+    }
+
+    fun read(key: String): Stored? {
+        val f = file(key)
+        if (!f.exists()) return null
+        val o = Json.parse(f.readText()).obj()
+        val at = o?.get("t").num()
+        if (o == null || at == null) {
+            f.delete()
+            return null
+        }
+        return Stored(at.toLong(), o["v"])
+    }
+
+    fun isFresh(s: Stored) = clock() - s.savedAt in 0 until ttlMs
+
+    /** The value when it is still fresh, else null. */
+    fun fresh(key: String): Stored? = read(key)?.takeIf { isFresh(it) }
+
+    fun write(key: String, value: Any?) {
+        val f = file(key)
+        val tmp = File(f.path + ".tmp")
+        tmp.writeText(jsonWrite(mapOf("t" to clock(), "v" to value)))
+        if (!tmp.renameTo(f)) tmp.delete()
+    }
+
+    fun clear() {
+        dir.listFiles()?.forEach { it.delete() }
+    }
+
+    private fun file(key: String) =
+        File(
+            dir,
+            MessageDigest.getInstance("SHA-1").digest(key.toByteArray()).joinToString("") {
+                "%02x".format(it)
+            },
+        )
+
+    companion object {
+        const val TTL_MS = 12L * 60 * 60 * 1000
+    }
+}
