@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shelf_continue">Seguir viendo</string>
+    <string name="shelf_empty_app">Nada que seguir viendo aquí todavía.</string>
+    <string name="shelf_empty_settings">Apps ocultas y opciones del launcher.</string>
+    <string name="safe_mode_title">Modo seguro</string>
+    <string name="safe_mode_sub">Sin proveedores ni red</string>
+    <string name="settings_label">Ajustes</string>
+
+    <string name="edit_title">Ordenar apps</string>
+    <string name="edit_key_arrows">Flechas</string>
+    <string name="edit_do_move">mover</string>
+    <string name="edit_key_ok">OK</string>
+    <string name="edit_do_save">guardar</string>
+    <string name="edit_key_menu">Menú</string>
+    <string name="edit_do_hide">ocultar</string>
+    <string name="edit_key_back">Atrás</string>
+    <string name="edit_do_cancel">cancelar</string>
+
+    <string name="card_switch_title">Cambiar de launcher</string>
+    <string name="card_switch_text">couch se cerró varias veces seguidas. Elige otra app de inicio.</string>
+    <string name="card_normal_title">Probar el modo normal</string>
+    <string name="card_normal_text">Vuelve a iniciar couch con el contenido de tus apps.</string>
+    <string name="card_perm_title">Mostrar lo que estás viendo</string>
+    <string name="card_perm_hint_grid">Pulsa ↑ y luego OK</string>
+    <string name="card_perm_hint_focus">OK para permitir</string>
+    <string name="card_denied_title">Acceso a los listados desactivado</string>
+    <string name="card_denied_text">Permítelo en los ajustes del sistema</string>
+
+    <string name="panel_title">Ajustes</string>
+    <string name="panel_hidden_apps">Apps ocultas</string>
+    <string name="panel_no_hidden">No hay apps ocultas. Oculta una con Menú al ordenar la cuadrícula.</string>
+    <string name="panel_launcher">Launcher</string>
+    <string name="panel_show_app">Mostrar %1$s</string>
+    <string name="panel_switch_launcher">Cambiar a otro launcher</string>
+    <string name="panel_fallback">Si no funciona, ejecuta scripts/home.sh at4k desde un ordenador.</string>
+    <string name="panel_back">Atrás cierra este panel.</string>
+</resources>

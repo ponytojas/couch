@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import dev.ponytojas.couch.R
 import dev.ponytojas.couch.gen.Tokens
 
 private const val PANEL_CARDS = 3f
@@ -33,18 +35,22 @@ fun SettingsPanel(state: HomeState) {
                 .padding(s.dp(Tokens.Space.s12))
         ) {
             CText(
-                "Settings",
+                stringResource(R.string.panel_title),
                 Tokens.Type.xl,
                 Tokens.Palette.text,
                 weight = Tokens.Type.weight_bold,
                 display = true,
             )
             Spacer(Modifier.height(s.dp(Tokens.Space.s6)))
-            CText("Hidden apps", Tokens.Type.sm, Tokens.Palette.textMuted)
+            CText(
+                stringResource(R.string.panel_hidden_apps),
+                Tokens.Type.sm,
+                Tokens.Palette.textMuted,
+            )
             Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
             if (state.hiddenApps.isEmpty()) {
                 CText(
-                    "No hidden apps. Hide one with Menu while editing the grid.",
+                    stringResource(R.string.panel_no_hidden),
                     Tokens.Type.md,
                     Tokens.Palette.text,
                 )
@@ -53,25 +59,30 @@ fun SettingsPanel(state: HomeState) {
             rows.forEachIndexed { i, row ->
                 if (row is SettingsRow.SwitchLauncher) {
                     Spacer(Modifier.height(s.dp(Tokens.Space.s6)))
-                    CText("Launcher", Tokens.Type.sm, Tokens.Palette.textMuted)
+                    CText(
+                        stringResource(R.string.panel_launcher),
+                        Tokens.Type.sm,
+                        Tokens.Palette.textMuted,
+                    )
                     Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
                 }
                 val label =
                     when (row) {
-                        is SettingsRow.Unhide -> "Show ${row.app.label}"
-                        SettingsRow.SwitchLauncher -> "Switch to another launcher"
+                        is SettingsRow.Unhide ->
+                            stringResource(R.string.panel_show_app, row.app.label)
+                        SettingsRow.SwitchLauncher -> stringResource(R.string.panel_switch_launcher)
                     }
                 SettingsItem(label, selected = i == state.settingsIndex)
             }
             Spacer(Modifier.height(s.dp(Tokens.Space.s4)))
             CText(
-                "If that does not work, run scripts/home.sh at4k from a computer.",
+                stringResource(R.string.panel_fallback),
                 Tokens.Type.sm,
                 Tokens.Palette.textMuted,
                 maxLines = 2,
             )
             Spacer(Modifier.height(s.dp(Tokens.Space.s4)))
-            CText("Back closes this panel.", Tokens.Type.sm, Tokens.Palette.textMuted)
+            CText(stringResource(R.string.panel_back), Tokens.Type.sm, Tokens.Palette.textMuted)
         }
     }
 }

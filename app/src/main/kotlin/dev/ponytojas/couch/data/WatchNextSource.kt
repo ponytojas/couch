@@ -54,7 +54,7 @@ object WatchNextSource {
     private fun episodeLine(season: String?, episode: String?, title: String?): String? {
         val code =
             when {
-                !season.isNullOrBlank() && !episode.isNullOrBlank() -> "S$season E$episode"
+                !season.isNullOrBlank() && !episode.isNullOrBlank() -> "T$season E$episode"
                 !episode.isNullOrBlank() -> "E$episode"
                 else -> null
             }
