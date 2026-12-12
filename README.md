@@ -36,6 +36,14 @@ Always use `scripts/install.sh [apk]`, never a bare `adb install`:
 
 Check HOME afterwards: `scripts/home.sh show` (must print `dev.ponytojas.couch/.HomeActivity`).
 
+## Using it
+
+- Up from the dock: the content row (a console that just turned on comes first). Up again: the clock pill.
+- Hold OK on a card in the content row for its details (synopsis, cast, "Abrir en ..."); a short OK opens it directly.
+- Hold OK on a dock app, or MENU, to rearrange and hide apps.
+- After 2 minutes without a key (1 / 2 / 5 min / off in "Ajustes de couch") the chrome fades out and only the art stays;
+  any key wakes it and does nothing else.
+
 ## Secrets and personal data
 
 Nothing personal is in the repo. Both go to couch's private app files through a write-only provider that only the adb

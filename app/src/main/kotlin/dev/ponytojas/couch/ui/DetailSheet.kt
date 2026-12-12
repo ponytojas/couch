@@ -54,6 +54,7 @@ internal fun DetailSheet(state: HomeState, d: DetailState) {
                 .border(s.dp(Tokens.Border.thin), Tokens.Palette.glassEdge, shape)
                 .padding(s.dp(Tokens.Space.s12)),
             horizontalArrangement = Arrangement.spacedBy(s.dp(Tokens.Space.s12)),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Picture(t)
             Column(Modifier.weight(1f)) {
