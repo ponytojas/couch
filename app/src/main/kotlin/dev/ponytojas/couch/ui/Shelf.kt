@@ -121,7 +121,10 @@ private fun TitleBlock(h: HeroSpec) {
     Column {
         if (logo.bmp != null) {
             Logo(logo.bmp)
-        } else if (logo.failed) {
+        } else if (!logo.failed) {
+            // Still loading: keep the logo's room so the lines below do not jump when it lands.
+            Spacer(Modifier.height(s.dp(Tokens.Layout.heroLogo.h)))
+        } else {
             h.title?.let {
                 CText(
                     it,
@@ -134,15 +137,15 @@ private fun TitleBlock(h: HeroSpec) {
             }
         }
         h.meta?.let {
-            Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
+            Spacer(Modifier.height(s.dp(Tokens.Space.s4)))
             CText(it, Tokens.Type.sm, Tokens.Palette.text)
         }
         h.line?.let {
-            Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
+            Spacer(Modifier.height(s.dp(Tokens.Space.s4)))
             CText(it, Tokens.Type.sm, Tokens.Palette.text)
         }
         h.progress?.let {
-            Spacer(Modifier.height(s.dp(Tokens.Space.s3)))
+            Spacer(Modifier.height(s.dp(Tokens.Space.s4)))
             ProgressBar(it)
         }
     }
@@ -179,9 +182,13 @@ private fun Logo(bmp: ImageBitmap) {
     val boxH = s.px(box.h)
     val k = minOf(boxW / bmp.width, boxH / bmp.height)
     Canvas(Modifier.size(s.dp(box.w), s.dp(box.h))) {
+        // Bottom-aligned: short and tall logos share the baseline above the metadata.
+        val w = (bmp.width * k).roundToInt()
+        val h = (bmp.height * k).roundToInt()
         drawImage(
             bmp,
-            dstSize = IntSize((bmp.width * k).roundToInt(), (bmp.height * k).roundToInt()),
+            dstOffset = IntOffset(0, size.height.roundToInt() - h),
+            dstSize = IntSize(w, h),
         )
     }
 }

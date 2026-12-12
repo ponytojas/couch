@@ -180,6 +180,40 @@ class ProviderMapTest {
         assertNull(ProviderMap.resolve(listOf(8, 119), installed))
         assertNull(ProviderMap.resolve(emptyList(), installed))
     }
+
+    private val body =
+        """{"results":[{"provider_id":8,"provider_name":"Netflix"},
+           {"provider_id":9999,"provider_name":"Amazon Prime Video"},
+           {"provider_id":1,"provider_name":"Disney+"},
+           {"provider_id":2,"provider_name":"Movistar Plus+"},
+           {"provider_id":3,"provider_name":"Filmin"}]}"""
+
+    @Test
+    fun runtimeTableMatchesByNameOverTheFallback() {
+        val table = ProviderMap.table(ProviderMap.parseProviders(body))
+        assertEquals(listOf("com.amazon.amazonvideo.livingroom"), table[9999])
+        assertEquals(listOf("com.disney.disneyplus"), table[1])
+        assertEquals(listOf("com.movistarplus.tv"), table[2])
+        assertNull(table[3])
+        // The fallback ids stay for providers the list did not mention.
+        assertEquals(listOf("com.wbd.stream"), table[1899])
+        val installed = setOf("com.amazon.amazonvideo.livingroom")
+        assertEquals(
+            "com.amazon.amazonvideo.livingroom",
+            ProviderMap.resolve(listOf(9999), installed, table),
+        )
+        assertNull(ProviderMap.resolve(listOf(9999), installed))
+    }
+
+    @Test
+    fun playsAndNormalisedNames() {
+        val table = ProviderMap.table(ProviderMap.parseProviders(body))
+        assertTrue(ProviderMap.plays(listOf(3, 8), "com.netflix.ninja", table))
+        assertTrue(!ProviderMap.plays(listOf(3), "com.netflix.ninja", table))
+        assertEquals(ProviderMap.normalizeName("Disney Plus"), ProviderMap.normalizeName("Disney+"))
+        assertTrue(ProviderMap.isProviderApp("com.netflix.ninja"))
+        assertTrue(!ProviderMap.isProviderApp("com.google.android.youtube.tv"))
+    }
 }
 
 class TmdbCacheTest {
@@ -389,6 +423,32 @@ class TmdbServiceTest {
         val n = http.calls.size
         assertEquals(listOf(7), s.trending().map { it.id })
         assertEquals(n, http.calls.size)
+    }
+
+    @Test
+    fun providersAreFetchedOnceMergedAndCached() {
+        val http =
+            Fake(
+                mutableMapOf(
+                    Tmdb.PROVIDERS_MOVIE_PATH to
+                        HttpResponse(
+                            200,
+                            """{"results":[{"provider_id":8,"provider_name":"Netflix"}]}""",
+                        ),
+                    Tmdb.PROVIDERS_TV_PATH to
+                        HttpResponse(
+                            200,
+                            """{"results":[{"provider_id":8,"provider_name":"Netflix"},
+                               {"provider_id":5,"provider_name":"Filmin"}]}""",
+                        ),
+                )
+            )
+        val s = service(http, "abc")
+        assertEquals(listOf(8, 5), s.providers().map { it.first })
+        val n = http.calls.size
+        assertEquals(2, s.providers().size)
+        assertEquals(n, http.calls.size)
+        assertTrue(service(Fake(), null).providers().isEmpty())
     }
 
     @Test

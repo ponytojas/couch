@@ -52,7 +52,9 @@ import dev.ponytojas.couch.img.ImageSrc
 import dev.ponytojas.couch.img.rememberImage
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
+private const val PREFETCH_DELAY_MS = 1_500L
 private const val CANVAS_RATIO = 9f / 16f
 
 /** Icons darker than this (mean luminance 0..1) get the light rim on focus. */
@@ -106,14 +108,26 @@ fun HomeScreen(state: HomeState) {
             )
         val spec = state.hero
         // A moment after the focus rests, look the item up on TMDB (cache first, then network).
+        // The lookup starts at once (the row is prefetched, so mostly it is a cache hit); if it
+        // takes longer than motion.duration.normal the item's own art shows and TMDB's follows.
         LaunchedEffect(state.heroItem?.id, state.tmdbState) {
             val item = state.heroItem
             if (item != null) {
-                delay(Tokens.Motion.fast.toLong())
-                state.ensureEnriched(item)
+                launch { state.ensureEnriched(item) }
+                delay(Tokens.Motion.normal.toLong())
+                state.stopWaiting(item)
             }
         }
-        val hero = rememberHero(primary = spec.art, fallback = spec.banner)
+        LaunchedEffect(state.rowKey, state.tmdbState) {
+            delay(PREFETCH_DELAY_MS)
+            state.prefetchRow()
+        }
+        val neighbours = state.neighbourArt
+        LaunchedEffect(neighbours) {
+            delay(Tokens.Motion.normal.toLong())
+            neighbours.forEach { ImageLoader.prefetchHero(it) }
+        }
+        val hero = rememberHero(spec.art, spec.banner, spec.keepArt)
         val reveal by
             animateFloatAsState(
                 if (state.revealed) 1f else 0f,
@@ -229,9 +243,13 @@ private suspend fun loadArt(src: ImageSrc?): Art? =
 
 /** The art for [primary] (a content image), else [fallback] (the app's banner, blurred). */
 @Composable
-private fun rememberHero(primary: ImageSrc?, fallback: ImageSrc?): Hero {
+private fun rememberHero(primary: ImageSrc?, fallback: ImageSrc?, keep: Boolean): Hero {
     val hero = remember { Hero(peekArt(primary) ?: peekArt(fallback)) }
-    LaunchedEffect(primary, fallback) { hero.show(loadArt(primary) ?: loadArt(fallback)) }
+    LaunchedEffect(primary, fallback, keep) {
+        // [keep]: the picture on screen stays; the banner is only the art when there is none yet.
+        if (keep && hero.current != null) return@LaunchedEffect
+        hero.show(loadArt(primary) ?: loadArt(fallback))
+    }
     return hero
 }
 

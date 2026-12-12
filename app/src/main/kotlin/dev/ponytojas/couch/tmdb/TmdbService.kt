@@ -98,6 +98,35 @@ class TmdbService(
         return ids.mapNotNull { (type, id) -> details(type, id, k) }
     }
 
+    /**
+     * Watch providers of Spain (movie and tv lists merged), cached for the TTL: the runtime source
+     * of the provider ids. Empty without key or network (the fallback ids then apply).
+     */
+    fun providers(): List<Pair<Int, String>> {
+        val k = key()?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val pKey = "providers"
+        fun read(v: Any?): List<Pair<Int, String>> =
+            (v as? List<*>)
+                ?.mapNotNull { e ->
+                    val o = e.obj() ?: return@mapNotNull null
+                    (o["id"].int() ?: return@mapNotNull null) to
+                        (o["n"].str() ?: return@mapNotNull null)
+                }
+                .orEmpty()
+        cache.fresh(pKey)?.let {
+            return read(it.value)
+        }
+        val bodies = listOf(Tmdb.PROVIDERS_MOVIE_PATH, Tmdb.PROVIDERS_TV_PATH).map { fetch(it, k) }
+        if (bodies.all { it == null }) return read(cache.read(pKey)?.value)
+        val merged =
+            bodies
+                .filterNotNull()
+                .flatMap { ProviderMap.parseProviders(it) }
+                .distinctBy { it.first }
+        cache.write(pKey, merged.map { mapOf("id" to it.first, "n" to it.second) })
+        return merged
+    }
+
     private fun readIds(v: Any?): List<Pair<MediaType, Int>>? =
         (v as? List<*>)?.mapNotNull { e ->
             val o = e.obj() ?: return@mapNotNull null

@@ -117,6 +117,8 @@ data class HeroSpec(
     val banner: ImageSrc.App? = null,
     val textFree: Boolean = false,
     val waiting: Boolean = false,
+    /** No art of its own: the picture on screen stays and only the heading changes. */
+    val keepArt: Boolean = false,
 )
 
 /** Everything the home screen shows and how keys change it. Main-thread only. */
@@ -170,6 +172,12 @@ class HomeState(
 
     private var enrichments by mutableStateOf<Map<String, Looked>>(emptyMap())
     private var trending by mutableStateOf<List<Enrichment>>(emptyList())
+
+    /** TMDB provider id to the packages that play it (runtime list over the fallback ids). */
+    private var providerTable by mutableStateOf(ProviderMap.FALLBACK)
+
+    /** Items whose enrichment did not arrive within the wait: their own art shows meanwhile. */
+    private var waitOver by mutableStateOf<Set<String>>(emptySet())
     private val asked = HashSet<String>()
 
     /** App whose content the rest hero shows; follows the dock focus after a short pause. */
@@ -224,7 +232,9 @@ class HomeState(
         val byPkg = visibleApps.associateBy { it.pkg }
         val watching = continueWatching.mapTo(HashSet()) { Tmdb.normalize(it.title) }
         trending.mapNotNull { e ->
-            val pkg = ProviderMap.resolve(e.providers, byPkg.keys) ?: return@mapNotNull null
+            val pkg =
+                ProviderMap.resolve(e.providers, byPkg.keys, providerTable)
+                    ?: return@mapNotNull null
             if (e.backdrop == null || Tmdb.normalize(e.title) in watching) return@mapNotNull null
             Recommendation(e, byPkg.getValue(pkg))
         }
@@ -299,10 +309,24 @@ class HomeState(
         when (card) {
             is ShelfCard.Recommended -> heroOf(card.rec)
             is ShelfCard.Content -> heroOf(card.item)
-            else ->
-                restItem()?.let { heroOf(it) }
-                    ?: HeroSpec(dockApp?.label, banner = bannerOf(dockApp))
+            else -> restItem()?.let { heroOf(it) } ?: dockHero()
         }
+    }
+
+    /**
+     * A dock app with nothing to continue. Its streaming provider's top trending title in Spain
+     * heads the screen; any other app keeps the picture already on screen and only names itself
+     * (its blurred banner is the art only when there is no picture yet).
+     */
+    private fun dockHero(): HeroSpec {
+        val app = dockApp
+        if (app != null && enrichActive) {
+            val top = trending.firstOrNull {
+                it.backdrop != null && ProviderMap.plays(it.providers, app.pkg, providerTable)
+            }
+            if (top != null) return heroOf(Recommendation(top, app))
+        }
+        return HeroSpec(app?.label, banner = bannerOf(app), keepArt = true)
     }
 
     private fun heroOf(rec: Recommendation): HeroSpec {
@@ -334,8 +358,12 @@ class HomeState(
                 banner = banner,
             )
         }
-        val l = looked(item) ?: return HeroSpec(waiting = true)
-        val e = l.e
+        val l = looked(item)
+        // Cached answers arrive within a frame or two; for a slower one the art and heading stay
+        // as they are until [stopWaiting], then the item's own art shows and the TMDB art
+        // crossfades in once when it arrives.
+        if (l == null && item.key() !in waitOver) return HeroSpec(waiting = true)
+        val e = l?.e
         if (e == null) {
             return HeroSpec(
                 item.title,
@@ -358,6 +386,36 @@ class HomeState(
             textFree = backdrop != null,
         )
     }
+
+    /** The wait for [item]'s enrichment is over: show what there is. */
+    fun stopWaiting(item: WatchNextItem) {
+        if (item.key() !in waitOver) waitOver = waitOver + item.key()
+    }
+
+    /** Looks up the whole Continue Watching row in the background (small JSON, cache first). */
+    suspend fun prefetchRow() {
+        if (!enrichActive) return
+        for (item in continueWatching.take(PREFETCH_ITEMS)) ensureEnriched(item)
+    }
+
+    /** Ids of the Continue Watching row, to restart [prefetchRow] when it changes. */
+    val rowKey: String
+        get() = continueWatching.joinToString(",") { it.id.toString() }
+
+    /** Backdrop URIs of the cards next to the focused one (images only for the neighbours). */
+    val neighbourArt: List<ImageSrc.Uri>
+        get() {
+            if (focus.zone != Zone.SHELF) return emptyList()
+            return listOf(focus.shelfIndex - 1, focus.shelfIndex + 1).mapNotNull { i ->
+                val path =
+                    when (val c = shelfCards.getOrNull(i)) {
+                        is ShelfCard.Content -> looked(c.item)?.e?.backdrop
+                        is ShelfCard.Recommended -> c.rec.e.backdrop
+                        else -> null
+                    }
+                path?.let { ImageSrc.Uri(Tmdb.backdropUrl(it)) }
+            }
+        }
 
     /** Looks up [item] on TMDB once (and again after a failure), off the main thread. */
     suspend fun ensureEnriched(item: WatchNextItem?) {
@@ -450,6 +508,14 @@ class HomeState(
             trending = emptyList()
             return
         }
+        withContext(Dispatchers.IO) {
+                try {
+                    tmdb.providers()
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+            .let { providerTable = ProviderMap.table(it) }
         trending =
             try {
                 withContext(Dispatchers.IO) { tmdb.trending() }
@@ -714,5 +780,6 @@ class HomeState(
         const val DEBOUNCE_MS = 2_000L
         const val STALE_MS = 60_000L
         const val LOOKUP_TIMEOUT_MS = 4_000L
+        const val PREFETCH_ITEMS = 24
     }
 }

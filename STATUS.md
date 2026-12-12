@@ -267,6 +267,23 @@ pair), so no budget was missed and the fixed last-watched fallback was not neede
 |---|---|---|---|---|---|---|
 | Round 7 final, bench2.sh | 443 (432-451) | 48.3 MB (48.3 / 45.1 / 48.4) | 0.00% (0 of 58) | 6/8/9/10 | 962 KB | 0.6% (1 of 168), twice |
 
+## Round 9 (2026-12-12): provider heroes, spacing, smooth hero switch
+
+- Dock apps without Continue Watching: (a) a streaming-provider app shows the top TMDB trending-in-Spain title available on
+  it ("Disponible en <Proveedor>"); (b) any other app keeps the picture on screen and only its name changes (font.display);
+  (c) the blurred banner only when no hero exists yet. Style PRINCIPLES 2 updated (style repo commit).
+- Provider ids now come from `/3/watch/providers/{movie,tv}?watch_region=ES` (cached 12 h), matched by name to a small
+  package-to-names table (`ProviderMap.NAMES`); the old ids are only the fallback before the list is fetched.
+- Hero title block: token gap (space.4) between logo, metadata, second line and progress bar; the logo is bottom-aligned in
+  its box and the box's room is reserved while it loads (no jump).
+- Hero switch: the lookup starts at once; the previous art/heading stay up to motion.duration.normal, then the item's own
+  art shows and the TMDB art crossfades in once. The whole Continue Watching row is looked up in the background (JSON only,
+  cache first); backdrops are prefetched to disk (not memory) for the +-1 neighbour cards.
+
+| Build | Cold median | PSS (3 runs) | Janky | p50/p90/p95/p99 ms | APK | Vertical (jank2 ud) | Fast along the dock (herotest) |
+|---|---|---|---|---|---|---|---|
+| Round 9, bench2/jank2/herotest | 452 (439-467) | 41.3 / 48.7 / 39.7 MB | 0.00% (0 of 58) | 6/7/9/10 | 962 KB | 0.59% (1 of 169) | 765 frames, 0 janky, 5/7/7/9, PSS 40.1 MB |
+
 ## Probes (read-only)
 
 - `wm size` 1920x1080 (physical); `wm density` physical 320, override 290 (effective 290 dpi, so 1 dp = 1.8125 px,

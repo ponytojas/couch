@@ -166,6 +166,27 @@ object ImageLoader {
         }
     }
 
+    /**
+     * Puts [src]'s hero art on disk without keeping it in memory (a card's neighbour: the next key
+     * press then decodes a small file instead of downloading). No-op when already there.
+     */
+    suspend fun prefetchHero(src: ImageSrc.Uri) {
+        if (peekHero(src) != null) return
+        withContext(dispatcher) {
+            try {
+                val file = File(diskDir, hash("hero3:" + memKey(src, HERO_W, HERO_H)))
+                if (file.exists()) return@withContext
+                val bytes = fetch(src.uri) ?: return@withContext
+                currentCoroutineContext().ensureActive()
+                val soft = decodeHero(bytes) ?: return@withContext
+                writeDisk(file, soft)
+                soft.recycle()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {}
+        }
+    }
+
     /** Bakes the legibility gradients into the art, row by row (see [Shade]). */
     private fun shadeHero(bmp: Bitmap, side: Boolean) {
         val row = IntArray(HERO_W)

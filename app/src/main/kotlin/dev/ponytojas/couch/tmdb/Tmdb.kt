@@ -124,6 +124,9 @@ object Tmdb {
             "&include_image_language=null,es,en"
 
     const val CONFIGURATION_PATH = "/3/configuration"
+    const val PROVIDERS_MOVIE_PATH =
+        "/3/watch/providers/movie?language=$LANGUAGE&watch_region=$REGION"
+    const val PROVIDERS_TV_PATH = "/3/watch/providers/tv?language=$LANGUAGE&watch_region=$REGION"
     const val TRENDING_PATH = "/3/trending/all/week?language=$LANGUAGE"
 
     private fun encode(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
