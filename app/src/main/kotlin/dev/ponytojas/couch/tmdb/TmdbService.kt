@@ -95,7 +95,7 @@ class TmdbService(
                         parsed
                     } else cache.read(tKey)?.value?.let { readIds(it) }.orEmpty()
                 }
-        return ids.mapNotNull { (type, id) -> details(type, id, k) }
+        return ids.parallelMapNotNull { (type, id) -> details(type, id, k) }
     }
 
     /**
@@ -125,7 +125,7 @@ class TmdbService(
                         top
                     }
                 }
-        return found.mapNotNull { (type, id) -> details(type, id, k) }
+        return found.parallelMapNotNull { (type, id) -> details(type, id, k) }
     }
 
     /**
@@ -155,6 +155,22 @@ class TmdbService(
                 .distinctBy { it.first }
         cache.write(pKey, merged.map { mapOf("id" to it.first, "n" to it.second) })
         return merged
+    }
+
+    /**
+     * [f] over the list on a few worker threads, order kept: a cold cache means one details call
+     * per title, and in a row they took tens of seconds. A failing element counts as null.
+     */
+    private fun <T, R : Any> List<T>.parallelMapNotNull(f: (T) -> R?): List<R> {
+        if (size < 2) return mapNotNull(f)
+        val tasks = map { e -> java.util.concurrent.Callable { f(e) } }
+        return workers.invokeAll(tasks).mapNotNull { future ->
+            try {
+                future.get()
+            } catch (_: java.util.concurrent.ExecutionException) {
+                null
+            }
+        }
     }
 
     private fun readIds(v: Any?): List<Pair<MediaType, Int>>? =
@@ -227,6 +243,14 @@ class TmdbService(
     }
 
     private companion object {
+        const val PARALLEL_CALLS = 4
+
+        /** Shared by every service: TMDB calls never run more than [PARALLEL_CALLS] at once. */
+        val workers: java.util.concurrent.ExecutorService =
+            java.util.concurrent.Executors.newFixedThreadPool(PARALLEL_CALLS) { r ->
+                Thread(r, "couch-tmdb").apply { isDaemon = true }
+            }
+
         const val FINGERPRINT_BYTES = 8
         const val HTTP_OK = 200
         const val HTTP_UNAUTHORIZED = 401

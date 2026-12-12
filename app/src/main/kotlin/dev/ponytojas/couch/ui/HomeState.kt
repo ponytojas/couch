@@ -52,11 +52,15 @@ import dev.ponytojas.couch.tmdb.KeyState
 import dev.ponytojas.couch.tmdb.ProviderMap
 import dev.ponytojas.couch.tmdb.TitleDetails
 import dev.ponytojas.couch.tmdb.Tmdb
+import dev.ponytojas.couch.tmdb.TmdbCache
 import dev.ponytojas.couch.tmdb.TmdbService
 import dev.ponytojas.couch.tmdb.queryFor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -159,8 +163,16 @@ sealed interface DetailLoad {
     data object Unavailable : DetailLoad
 }
 
-/** The open detail sheet; [button] 0 = open in the app, 1 = close. */
-data class DetailState(val target: DetailTarget, val load: DetailLoad, val button: Int = 0)
+/**
+ * The open detail sheet; [button] 0 = open in the app, 1 = close. [card] is what "open" opens, even
+ * when the row changed under the sheet.
+ */
+data class DetailState(
+    val target: DetailTarget,
+    val load: DetailLoad,
+    val card: ShelfCard,
+    val button: Int = 0,
+)
 
 /** The result of a TMDB lookup for one item; a failed lookup is retried after [RETRY_MS]. */
 class Looked(val e: Enrichment?, val at: Long) {
@@ -202,7 +214,11 @@ class HomeState(
 ) {
     private val nav = FocusNav(Tokens.Layout.columns)
 
-    var allApps by mutableStateOf(AppSource.load(context))
+    /**
+     * The apps as last seen (saved list, so the first frame does not wait for the package scan; the
+     * scan in onResume corrects it). Only the very first run scans here.
+     */
+    var allApps by mutableStateOf(prefs.apps ?: AppSource.load(context).also { prefs.apps = it })
         private set
 
     private var order by mutableStateOf(prefs.mergedOrder(allApps.map { it.pkg }))
@@ -333,6 +349,14 @@ class HomeState(
         private set
 
     private var lastLoad = mutableLongStateOf(0L)
+
+    /** Watch Next changed while another app was on top: reloaded on the next resume. */
+    private var watchNextDirty = false
+
+    /** When TMDB's lists were last loaded (wall clock), 0 = never; see [reloadIfStale]. */
+    private var tmdbLoadedAt = 0L
+    private var tmdbLoading = false
+    private var tmdbAgain = false
     private var reloadJob: Job? = null
     private var shelfJob: Job? = null
 
@@ -454,7 +478,7 @@ class HomeState(
     private val enrichActive: Boolean
         get() = tmdbState != KeyState.NONE && tmdbState != KeyState.INVALID && !safeMode
 
-    private fun bannerOf(app: AppEntry?) = app?.component?.let { ImageSrc.App(it) }
+    private fun bannerOf(app: AppEntry?) = app?.banner
 
     /** What heads the screen for the current focus. */
     val hero: HeroSpec by derivedStateOf {
@@ -476,9 +500,8 @@ class HomeState(
         }
     }
 
-    private fun isLowRes(item: WatchNextItem) =
-        ArtPolicy.lowRes(LaunchPolicy.targetPackage(item.pkg, installed)) ||
-            ArtPolicy.lowRes(item.pkg)
+    private fun isLowRes(item: WatchNextItem, inst: Set<String> = installed) =
+        ArtPolicy.lowRes(LaunchPolicy.targetPackage(item.pkg, inst)) || ArtPolicy.lowRes(item.pkg)
 
     /**
      * The hero at rest in the dock: the rotation's current item, else the app's own item. A
@@ -510,7 +533,9 @@ class HomeState(
         val first = restItem()?.takeUnless { isLowRes(it) }?.let { listOf(RotItem.Content(it)) }
         val own =
             continueWatching
-                .filter { LaunchPolicy.targetPackage(it.pkg, inst) == app.pkg && !isLowRes(it) }
+                .filter {
+                    LaunchPolicy.targetPackage(it.pkg, inst) == app.pkg && !isLowRes(it, inst)
+                }
                 .map { RotItem.Content(it) }
         val tops =
             if (!enrichActive) emptyList()
@@ -663,9 +688,8 @@ class HomeState(
     }
 
     private fun heroOf(item: WatchNextItem): HeroSpec {
-        val owner = allApps.firstOrNull {
-            it.pkg == LaunchPolicy.targetPackage(item.pkg, installed)
-        }
+        val target = LaunchPolicy.targetPackage(item.pkg, installed)
+        val owner = allApps.firstOrNull { it.pkg == target }
         val banner = bannerOf(owner ?: dockApp)
         if (ArtPolicy.lowRes(owner?.pkg ?: item.pkg)) {
             return HeroSpec(item.title, meta = item.episodeLine, banner = banner, keepArt = true)
@@ -807,14 +831,17 @@ class HomeState(
     }
 
     private fun applyApps(fresh: List<AppEntry>) {
-        if (fresh.map { it.pkg } == allApps.map { it.pkg }) return
+        // An update can rename the launch activity or change label and banner: compare all of it.
+        if (fresh.map { it.stamp } == allApps.map { it.stamp }) return
         allApps = fresh
+        prefs.apps = fresh
         order = prefs.mergedOrder(fresh.map { it.pkg })
         clampFocus()
     }
 
     suspend fun reloadWatchNext() {
         if (safeMode) return
+        watchNextDirty = false
         refreshAccess()
         if (access != Access.GRANTED) {
             watchNext = emptyMap()
@@ -831,22 +858,45 @@ class HomeState(
         clampFocus()
     }
 
-    /** Reads the key, checks it with TMDB (at most once per 12 h) and loads the trending row. */
+    /**
+     * Reads the key, checks it with TMDB (at most once per 12 h) and loads the trending row. Run
+     * again by [reloadIfStale] once the lists are older than the cache's time to live.
+     */
     suspend fun reloadTmdb() {
         if (safeMode) return
+        // A reload asked for while one runs (the key changed) runs again right after it.
+        if (tmdbLoading) {
+            tmdbAgain = true
+            return
+        }
+        tmdbLoading = true
+        try {
+            do {
+                tmdbAgain = false
+                loadTmdb()
+            } while (tmdbAgain)
+        } finally {
+            tmdbLoading = false
+        }
+    }
+
+    private suspend fun loadTmdb() {
         if (withContext(Dispatchers.IO) { Secrets.tmdbKey() } == null) {
             tmdbState = KeyState.NONE
             trending = emptyList()
             providerTops = emptyMap()
             enrichments = emptyMap()
+            tmdbLoadedAt = 0L
             return
         }
-        tmdbState = null
+        // "Checking" only for a key not known to work yet: a refresh keeps the screen as it is.
+        if (tmdbState == KeyState.NONE || tmdbState == KeyState.INVALID) tmdbState = null
         val st = withContext(Dispatchers.IO) { tmdb.validateCached() }
         tmdbState = st
         if (st == KeyState.INVALID) {
             trending = emptyList()
             providerTops = emptyMap()
+            tmdbLoadedAt = 0L
             return
         }
         withContext(Dispatchers.IO) {
@@ -858,27 +908,45 @@ class HomeState(
             }
             .let { providerTable = ProviderMap.table(it) }
         val table = providerTable
-        providerTops =
-            try {
-                withContext(Dispatchers.IO) {
-                    visibleApps
-                        .filter { ProviderMap.isProviderApp(it.pkg) }
-                        .associate { it.pkg to tmdb.providerTop(ProviderMap.idsOf(it.pkg, table)) }
-                        .filterValues { it.isNotEmpty() }
+        val providerApps = visibleApps.map { it.pkg }.filter { ProviderMap.isProviderApp(it) }
+        // Every provider's top list and the trending list at once (each fetches its details in
+        // parallel too): on a cold cache this used to be dozens of calls in a row.
+        coroutineScope {
+            val tops = providerApps.map { pkg ->
+                async(Dispatchers.IO) {
+                    pkg to
+                        try {
+                            tmdb.providerTop(ProviderMap.idsOf(pkg, table))
+                        } catch (_: Throwable) {
+                            emptyList()
+                        }
                 }
-            } catch (_: Throwable) {
-                emptyMap()
             }
-        trending =
-            try {
-                withContext(Dispatchers.IO) { tmdb.trending() }
-            } catch (_: Throwable) {
-                emptyList()
-            }
+            val trend =
+                async(Dispatchers.IO) {
+                    try {
+                        tmdb.trending()
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                }
+            providerTops = tops.awaitAll().toMap().filterValues { it.isNotEmpty() }
+            trending = trend.await()
+        }
+        // Nothing came back (offline): try again after a short while instead of the full TTL.
+        val now = System.currentTimeMillis()
+        tmdbLoadedAt =
+            if (trending.isEmpty() && providerTops.isEmpty()) now - TmdbCache.TTL_MS + TMDB_RETRY_MS
+            else now
         clampFocus()
     }
 
+    /** Watch Next changed. While another app is on top (playback) only noted, read on resume. */
     fun scheduleReload() {
+        if (!resumed) {
+            watchNextDirty = true
+            return
+        }
         reloadJob?.cancel()
         reloadJob = scope.launch {
             delay(DEBOUNCE_MS)
@@ -887,8 +955,13 @@ class HomeState(
     }
 
     fun reloadIfStale() {
-        if (System.currentTimeMillis() - lastLoad.longValue > STALE_MS)
+        val now = System.currentTimeMillis()
+        if (watchNextDirty || now - lastLoad.longValue > STALE_MS)
             scope.launch { reloadWatchNext() }
+        // couch runs for days: the trending and provider lists are reloaded once they expire.
+        if (tmdbLoadedAt != 0L && now - tmdbLoadedAt > TmdbCache.TTL_MS) {
+            scope.launch { reloadTmdb() }
+        }
     }
 
     // ---- focus ------------------------------------------------------------------------------
@@ -1126,8 +1199,8 @@ class HomeState(
         }
     }
 
-    private fun activateCard() {
-        when (val card = shelfCards.getOrNull(focus.shelfIndex)) {
+    private fun activateCard(card: ShelfCard? = shelfCards.getOrNull(focus.shelfIndex)) {
+        when (card) {
             is ShelfCard.Content -> launcher.openContent(card.item, allApps.associateBy { it.pkg })
             is ShelfCard.Recommended -> launcher.openApp(card.rec.app)
             is ShelfCard.Console ->
@@ -1193,7 +1266,7 @@ class HomeState(
     private fun activateSheet() {
         val cur = detail ?: return
         closeDetail()
-        if (cur.button == 0) activateCard()
+        if (cur.button == 0) activateCard(cur.card)
     }
 
     private fun closeDetail() {
@@ -1208,7 +1281,8 @@ class HomeState(
         val apps = allApps.associateBy { it.pkg }
         val target: DetailTarget
         val item: WatchNextItem?
-        when (val card = shelfCards.getOrNull(focus.shelfIndex)) {
+        val card = shelfCards.getOrNull(focus.shelfIndex)
+        when (card) {
             is ShelfCard.Content -> {
                 item = card.item
                 val e = looked(card.item)?.e
@@ -1240,7 +1314,7 @@ class HomeState(
             else -> return
         }
         detailJob?.cancel()
-        detail = DetailState(target, DetailLoad.Loading)
+        detail = DetailState(target, DetailLoad.Loading, card)
         detailJob = scope.launch {
             // A Continue Watching item not looked up yet is looked up now (cached: instant).
             var e = target.e
@@ -1340,5 +1414,6 @@ class HomeState(
         const val STALE_MS = 60_000L
         const val LOOKUP_TIMEOUT_MS = 4_000L
         const val PREFETCH_ITEMS = 24
+        const val TMDB_RETRY_MS = 10L * 60 * 1000
     }
 }

@@ -14,13 +14,13 @@ import androidx.compose.ui.graphics.asImageBitmap
  * the composition, so off-screen cards never keep decoding or downloading.
  */
 @Composable
-fun rememberImage(src: ImageSrc?, w: Int, h: Int): ImageBitmap? {
+fun rememberImage(src: ImageSrc?, w: Int, h: Int, backdrop: Boolean = true): ImageBitmap? {
     var bmp by
         remember(src, w, h) {
             mutableStateOf(src?.let { ImageLoader.peek(it, w, h)?.asImageBitmap() })
         }
     LaunchedEffect(src, w, h) {
-        if (bmp == null && src != null) bmp = ImageLoader.load(src, w, h)?.asImageBitmap()
+        if (bmp == null && src != null) bmp = ImageLoader.load(src, w, h, backdrop)?.asImageBitmap()
     }
     return bmp
 }

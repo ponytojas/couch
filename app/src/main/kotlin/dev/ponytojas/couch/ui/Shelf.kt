@@ -313,7 +313,7 @@ private fun Cards(state: HomeState, cards: List<ShelfCard>) {
     val top = s.px(Metrics.cardTop)
     val stride = s.px(Metrics.cardW + Tokens.Layout.tileGap)
     val idx = state.focus.shelfIndex
-    val art = state.dockApp?.component?.let { ImageSrc.App(it) }
+    val art = state.dockApp?.banner
     val first = maxOf(idx - KEEP_LEFT, 0)
     val target = first * stride
     val scrollX = remember { Animatable(target) }

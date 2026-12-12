@@ -47,6 +47,13 @@ class Prefs(private val sp: SharedPreferences) {
         get() = InputOverrides.decode(sp.getString(KEY_INPUTS, "")!!)
         set(v) = sp.edit { putString(KEY_INPUTS, InputOverrides.encode(v)) }
 
+    /** The app list as last scanned, or null (never scanned, or unreadable). */
+    var apps: List<AppEntry>?
+        get() = sp.getString(KEY_APPS, null)?.let { AppSource.decode(it) }
+        set(v) = sp.edit {
+            if (v == null) remove(KEY_APPS) else putString(KEY_APPS, AppSource.encode(v))
+        }
+
     fun mergedOrder(installed: List<String>): List<String> {
         val merged = DockOrder.merge(order, installed)
         if (merged != order) order = merged
@@ -61,5 +68,6 @@ class Prefs(private val sp: SharedPreferences) {
         const val KEY_IDLE = "idle_minutes"
         const val KEY_ROTATION = "hero_rotation_seconds"
         const val KEY_CRASHES = "early_crashes"
+        const val KEY_APPS = "apps"
     }
 }

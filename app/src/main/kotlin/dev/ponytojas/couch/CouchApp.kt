@@ -31,6 +31,9 @@ class CouchApp : Application() {
         safeMode = CrashTracker.safeMode(prefs.crashCount)
         ImageLoader.init(this)
         Secrets.init(this)
+        Thread({ TmdbCache(File(cacheDir, "tmdb")).trim() }, "couch-tmdb-trim")
+            .apply { isDaemon = true }
+            .start()
         val started = SystemClock.elapsedRealtime()
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->

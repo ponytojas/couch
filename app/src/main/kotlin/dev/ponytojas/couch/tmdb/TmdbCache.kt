@@ -47,6 +47,12 @@ class TmdbCache(
         }
     }
 
+    /** Deletes entries not written for [maxAgeMs] (the cache would otherwise only ever grow). */
+    fun trim(maxAgeMs: Long = KEEP_MS) {
+        val cutoff = clock() - maxAgeMs
+        dir.listFiles()?.forEach { if (it.lastModified() < cutoff) it.delete() }
+    }
+
     fun clear() {
         dir.listFiles()?.forEach { it.delete() }
     }
@@ -61,5 +67,8 @@ class TmdbCache(
 
     companion object {
         const val TTL_MS = 12L * 60 * 60 * 1000
+
+        /** Entries older than this are not worth keeping even as an offline fallback. */
+        const val KEEP_MS = 30L * 24 * 60 * 60 * 1000
     }
 }

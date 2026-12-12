@@ -71,4 +71,31 @@ class ShadeSideTest {
         val a = Shade.alpha(900, 700, 1280, 720, 0f, 0f, side = true)
         org.junit.Assert.assertTrue(a > 0.5f)
     }
+
+    @Test
+    fun rowMatchesAlphaEverywhere() {
+        // The row skips the clear part and hoists per-row maths: every pixel must still get
+        // exactly what [Shade.alpha] says.
+        val w = 320
+        val h = 180
+        val bg = 0xFF101418.toInt()
+        val grey = 0xFF808080.toInt()
+        for (side in listOf(false, true)) {
+            for (y in 0 until h) {
+                val px = IntArray(w) { grey }
+                Shade.row(px, y, w, h, bg, ANCHOR_X, ANCHOR_Y, side)
+                for (x in 0 until w) {
+                    val a = Shade.alpha(x, y, w, h, ANCHOR_X, ANCHOR_Y, side)
+                    val want =
+                        if (a <= 0f) 0x80 else ((0x80 * (1f - a)) + (0x10 * a) + 0.5f).toInt()
+                    assertEquals("side=$side x=$x y=$y", want, px[x] shr 16 and 0xFF)
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val ANCHOR_X = 94f / 1920f
+        const val ANCHOR_Y = 50f / 1920f
+    }
 }

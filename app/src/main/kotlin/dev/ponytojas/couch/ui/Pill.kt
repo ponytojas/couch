@@ -1,5 +1,9 @@
 package dev.ponytojas.couch.ui
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.BitmapFactory
 import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
@@ -23,8 +27,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -53,10 +59,7 @@ import dev.ponytojas.couch.gen.Tokens
 import java.util.Date
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-
-private const val MINUTE_MS = 60_000L
 
 /** Share of the avatar's height the person glyph's head takes. */
 private const val HEAD = 0.2f
@@ -76,14 +79,29 @@ private const val CROP_TOP = 0.2f
 internal fun Pill(state: HomeState, hero: Hero) {
     val s = LocalScale.current
     val context = LocalContext.current
-    var now by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        val format = DateFormat.getTimeFormat(context)
-        while (true) {
-            now = format.format(Date())
-            delay(MINUTE_MS - System.currentTimeMillis() % MINUTE_MS)
-        }
+    // The system's minute tick (and time, zone or format changes) drives the clock: a timer would
+    // not count the time the TV spent in standby and could show a stale time on waking.
+    var tick by remember { mutableIntStateOf(0) }
+    DisposableEffect(context) {
+        val receiver =
+            object : BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    tick++
+                }
+            }
+        context.registerReceiver(
+            receiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_TIME_TICK)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
+                addAction(Intent.ACTION_CONFIGURATION_CHANGED)
+            },
+        )
+        onDispose { context.unregisterReceiver(receiver) }
     }
+    // Read again on every tick and whenever couch comes back on top (12/24 h may have changed).
+    val now = remember(tick, state.resumed) { DateFormat.getTimeFormat(context).format(Date()) }
     val shape = RoundedCornerShape(s.dp(Tokens.Radius.full))
     val focused = state.focus.zone == Zone.PILL
     val p = focusProgress(focused)

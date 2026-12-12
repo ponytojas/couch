@@ -54,12 +54,17 @@ import dev.ponytojas.couch.img.ImageLoader
 import dev.ponytojas.couch.img.ImageSrc
 import dev.ponytojas.couch.img.rememberImage
 import kotlin.math.roundToInt
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val PREFETCH_DELAY_MS = 1_500L
 private const val ROTATION_POLL_MS = 500L
 private const val IDLE_POLL_MS = 1_000L
+
+/** About 15 steps a second for the idle drift (see HomeScreen). */
+private const val DRIFT_STEP_MS = 66L
 private const val CANVAS_RATIO = 9f / 16f
 
 /** Icons darker than this (mean luminance 0..1) get the light rim on focus. */
@@ -181,9 +186,15 @@ fun HomeScreen(state: HomeState) {
         val drifting = state.idle && !spec.keepArt && (spec.art != null || spec.waiting)
         LaunchedEffect(drifting) {
             if (drifting) {
+                // The drift moves a fraction of a pixel per frame: stepping it a few times a second
+                // looks the same as every vsync and lets the screen sit still in between (at full
+                // rate it kept a core and SurfaceFlinger busy for as long as idle lasted).
+                val leg = Tokens.Motion.ambient.toFloat()
+                val start = SystemClock.uptimeMillis()
                 while (true) {
-                    drift.animateTo(1f, tween(Tokens.Motion.ambient, easing = EaseInOutSine))
-                    drift.animateTo(0f, tween(Tokens.Motion.ambient, easing = EaseInOutSine))
+                    val t = ((SystemClock.uptimeMillis() - start) % (2 * leg.toLong())) / leg
+                    drift.snapTo(EaseInOutSine.transform(if (t <= 1f) t else 2f - t))
+                    delay(DRIFT_STEP_MS)
                 }
             } else {
                 drift.animateTo(
@@ -278,12 +289,18 @@ internal class Hero(initial: Art?) {
         if (next == null || next.key == current?.key) return
         previous = current
         current = next
-        mix.snapTo(0f)
-        mix.animateTo(
-            1f,
-            tween(Tokens.Motion.expressive, easing = Tokens.Motion.expressiveEasing),
-        )
-        previous = null
+        try {
+            mix.snapTo(0f)
+            mix.animateTo(
+                1f,
+                tween(Tokens.Motion.expressive, easing = Tokens.Motion.expressiveEasing),
+            )
+        } finally {
+            // Interrupted (focus moved on and the next art keeps the picture): never leave the two
+            // pictures half-mixed on screen, the new one is simply shown.
+            withContext(NonCancellable) { mix.snapTo(1f) }
+            previous = null
+        }
     }
 }
 
@@ -448,12 +465,14 @@ private fun GridTile(
     val wobble = if (moving) wobble() else null
     val radius = s.px(Tokens.Radius.md)
     val shape = RoundedCornerShape(s.dp(Tokens.Radius.md))
-    val src = (tile as Tile.App).app.component.let { ImageSrc.App(it) }
+    val src = (tile as Tile.App).app.banner
     val bmp =
         rememberImage(
             src,
             s.pxInt(w * Tokens.Motion.focusScale),
             s.pxInt(h * Tokens.Motion.focusScale),
+            // Only the dock row's banners can become the full-bleed art.
+            backdrop = !named,
         )
     // Dark icons get the light rim on focus so their edge reads; light ones do not need it.
     val dark = (Backdrop.luminance(src) ?: 0f) < DARK_ICON

@@ -1,5 +1,6 @@
 package dev.ponytojas.couch.core
 
+import kotlin.math.ceil
 import kotlin.math.sqrt
 
 /**
@@ -47,40 +48,41 @@ object Shade {
         anchorY: Float,
         side: Boolean = false,
     ): Float {
-        val fy = y.toFloat() / h
-        val bottom =
-            when {
-                fy <= BOTTOM_FROM -> 0f
-                fy <= BOTTOM_MID ->
-                    BOTTOM_MID_ALPHA * (fy - BOTTOM_FROM) / (BOTTOM_MID - BOTTOM_FROM)
-                else ->
-                    BOTTOM_MID_ALPHA +
-                        (BOTTOM_ALPHA - BOTTOM_MID_ALPHA) * (fy - BOTTOM_MID) / (1f - BOTTOM_MID)
-            }
-        val dx = x - anchorX * w
-        val dy = y - anchorY * w
-        val ex = dx / (TITLE_RX * w)
-        val ey = dy / (TITLE_RY * w)
-        val d = sqrt(ex * ex + ey * ey)
+        val bottom = bottom(y.toFloat() / h)
+        val ey = (y - anchorY * w) / (TITLE_RY * w)
         val title =
-            if (side) {
-                val t = (1f - x.toFloat() / (SIDE_REACH * w)).coerceIn(0f, 1f)
-                SIDE_ALPHA * t * t * (3f - 2f * t)
-            } else
-                when {
-                    d >= 1f -> 0f
-                    d <= TITLE_PLATEAU -> TITLE_ALPHA
-                    else -> {
-                        val t = (d - TITLE_PLATEAU) / (1f - TITLE_PLATEAU)
-                        TITLE_ALPHA * (1f - t * t * (3f - 2f * t))
-                    }
-                }
+            if (side) sideShade(x, w) else titleShade((x - anchorX * w) / (TITLE_RX * w), ey * ey)
         return 1f - (1f - bottom) * (1f - title)
+    }
+
+    private fun bottom(fy: Float): Float =
+        when {
+            fy <= BOTTOM_FROM -> 0f
+            fy <= BOTTOM_MID -> BOTTOM_MID_ALPHA * (fy - BOTTOM_FROM) / (BOTTOM_MID - BOTTOM_FROM)
+            else ->
+                BOTTOM_MID_ALPHA +
+                    (BOTTOM_ALPHA - BOTTOM_MID_ALPHA) * (fy - BOTTOM_MID) / (1f - BOTTOM_MID)
+        }
+
+    private fun sideShade(x: Int, w: Int): Float {
+        val t = (1f - x.toFloat() / (SIDE_REACH * w)).coerceIn(0f, 1f)
+        return SIDE_ALPHA * t * t * (3f - 2f * t)
+    }
+
+    /** The title ellipse at normalised offsets (ex, ey squared); no square root outside it. */
+    private fun titleShade(ex: Float, ey2: Float): Float {
+        val d2 = ex * ex + ey2
+        if (d2 >= 1f) return 0f
+        val d = sqrt(d2)
+        if (d <= TITLE_PLATEAU) return TITLE_ALPHA
+        val t = (d - TITLE_PLATEAU) / (1f - TITLE_PLATEAU)
+        return TITLE_ALPHA * (1f - t * t * (3f - 2f * t))
     }
 
     /**
      * Shades row [y] of a w x h picture held in [px] (ARGB, one row, starting at index 0), towards
-     * the opaque colour [bg]. Anchors are fractions of the width (x and y both).
+     * the opaque colour [bg]. Anchors are fractions of the width (x and y both). Same values as
+     * [alpha], with the per-row parts computed once and the clear part of the row skipped.
      */
     fun row(
         px: IntArray,
@@ -95,8 +97,23 @@ object Shade {
         val br = bg shr 16 and 0xFF
         val bgG = bg shr 8 and 0xFF
         val bb = bg and 0xFF
-        for (x in 0 until w) {
-            val a = alpha(x, y, w, h, anchorX, anchorY, side)
+        val keepBottom = 1f - bottom(y.toFloat() / h)
+        val ax = anchorX * w
+        val rx = TITLE_RX * w
+        val ey = (y - anchorY * w) / (TITLE_RY * w)
+        val ey2 = ey * ey
+        // With the bottom gradient clear here, nothing right of the title shade changes.
+        val end =
+            when {
+                keepBottom < 1f -> w
+                side -> minOf(w, ceil(SIDE_REACH * w).toInt() + 1)
+                ey2 >= 1f -> 0
+                else -> minOf(w, ceil(ax + rx).toInt() + 1)
+            }
+        for (x in 0 until end) {
+            val title =
+                if (side) sideShade(x, w) else if (ey2 >= 1f) 0f else titleShade((x - ax) / rx, ey2)
+            val a = 1f - keepBottom * (1f - title)
             if (a <= 0f) continue
             val c = px[x]
             val keep = 1f - a

@@ -310,8 +310,9 @@ class TmdbCacheTest {
 
 class TmdbServiceTest {
     private class Fake(val routes: MutableMap<String, HttpResponse> = mutableMapOf()) : HttpGet {
-        val calls = mutableListOf<String>()
-        var offline = false
+        // Details are fetched on several threads at once.
+        val calls: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+        @Volatile var offline = false
 
         override fun get(url: String, bearer: String?): HttpResponse {
             calls += url

@@ -75,8 +75,9 @@ object Backdrop {
             ImageLoader.loadSoft(src, if (big) frostW else width, if (big) frostH else height)
                 ?: return null
         return ImageLoader.onWorker {
-            lumas[src.key] = meanLuminance(soft)
-            val out = build(soft, big)
+            val mean = meanLuminance(soft)
+            lumas[src.key] = mean
+            val out = build(soft, big, mean)
             soft.recycle()
             cache.put(src.key, out)
             out
@@ -91,7 +92,12 @@ object Backdrop {
     fun offer(src: ImageSrc, soft: Bitmap) {
         val mean = meanLuminance(soft)
         lumas[src.key] = mean
-        if (cache.get(src.key) == null) cache.put(src.key, build(soft, src is ImageSrc.App))
+        if (cache.get(src.key) == null) cache.put(src.key, build(soft, src is ImageSrc.App, mean))
+    }
+
+    /** Only the brightness of [soft] (a tile below the dock): no blurred copies. */
+    fun measure(src: ImageSrc, soft: Bitmap) {
+        lumas[src.key] = meanLuminance(soft)
     }
 
     /** Perceived brightness 0..1 of an sRGB colour, in the same (gamma) space as [luminance]. */
@@ -123,7 +129,7 @@ object Backdrop {
         return if (n == 0) body else sum / n
     }
 
-    private fun build(soft: Bitmap, withFrost: Boolean): Entry {
+    private fun build(soft: Bitmap, withFrost: Boolean, mean: Float): Entry {
         val dark = softPixels(soft, width, height)
         BoxBlur.apply(dark, width, height, BLUR_RADIUS)
         val glass = dark.copyOf()
@@ -136,15 +142,15 @@ object Backdrop {
         return Entry(
             dark = bitmapOf(dark, width, height),
             glass = bitmapOf(glass, width, height),
-            frost = if (withFrost) frost(soft) else null,
+            frost = if (withFrost) frost(soft, mean) else null,
         )
     }
 
     /** The banner as full-bleed art: less blur, lifted and saturated when dark, shade baked in. */
-    private fun frost(soft: Bitmap): Bitmap {
+    private fun frost(soft: Bitmap, mean: Float): Bitmap {
         val px = softPixels(soft, frostW, frostH)
         BoxBlur.apply(px, frostW, frostH, FROST_RADIUS)
-        val darkBanner = meanLuminance(soft) < DARK_BANNER
+        val darkBanner = mean < DARK_BANNER
         if (darkBanner)
             BoxBlur.compressLuma(px, DARK_FROST_FLOOR, DARK_FROST_CAP, DARK_FROST_CHROMA)
         else BoxBlur.compressLuma(px, FROST_FLOOR, FROST_CAP, FROST_CHROMA)

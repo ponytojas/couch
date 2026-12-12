@@ -24,10 +24,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -41,9 +43,12 @@ sealed interface ImageSrc {
         override val key = uri
     }
 
-    /** An app's banner, else its icon on a neutral surface. */
-    data class App(val component: ComponentName) : ImageSrc {
-        override val key = "app:${component.flattenToShortString()}"
+    /**
+     * An app's banner, else its icon on a neutral surface. [version] (the APK's) is part of the
+     * key, so an updated app's new banner is not served from the caches.
+     */
+    data class App(val component: ComponentName, val version: String = "") : ImageSrc {
+        override val key = "app:${component.flattenToShortString()}@$version"
     }
 }
 
@@ -105,24 +110,53 @@ object ImageLoader {
 
     fun peek(src: ImageSrc, w: Int, h: Int): Bitmap? = memory.get(memKey(src, w, h))
 
-    suspend fun load(src: ImageSrc, w: Int, h: Int): Bitmap? {
+    /** Loads under way, by memory key: a second caller waits for the first instead of decoding. */
+    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
+
+    /**
+     * [src] at [w] x [h]. [backdrop]: an app banner also prepares its blurred copies (only the dock
+     * row needs them; other tiles only measure their brightness).
+     */
+    suspend fun load(src: ImageSrc, w: Int, h: Int, backdrop: Boolean = true): Bitmap? {
         peek(src, w, h)?.let {
             return it
         }
-        return withContext(dispatcher) {
-            val bmp =
+        val key = memKey(src, w, h)
+        while (true) {
+            val mine = CompletableDeferred<Bitmap?>()
+            val running = inFlight.putIfAbsent(key, mine)
+            if (running != null) {
                 try {
-                    when (src) {
-                        is ImageSrc.App -> loadApp(src, w, h)
-                        is ImageSrc.Uri -> loadUri(src, w, h)
-                    }
+                    return running.await()
                 } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    null
+                    // The first caller was cancelled, not this one: load it here.
+                    currentCoroutineContext().ensureActive()
+                    continue
                 }
-            if (bmp != null) memory.put(memKey(src, w, h), bmp)
-            bmp
+            }
+            try {
+                val bmp =
+                    withContext(dispatcher) {
+                        try {
+                            when (src) {
+                                is ImageSrc.App -> loadApp(src, w, h, backdrop)
+                                is ImageSrc.Uri -> loadUri(src, w, h)
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    }
+                if (bmp != null) memory.put(key, bmp)
+                mine.complete(bmp)
+                return bmp
+            } catch (e: Throwable) {
+                mine.completeExceptionally(e)
+                throw e
+            } finally {
+                inFlight.remove(key, mine)
+            }
         }
     }
 
@@ -246,9 +280,9 @@ object ImageLoader {
 
     // ---- apps -------------------------------------------------------------------------------
 
-    private fun loadApp(src: ImageSrc.App, w: Int, h: Int): Bitmap {
+    private fun loadApp(src: ImageSrc.App, w: Int, h: Int, backdrop: Boolean): Bitmap {
         val soft = drawApp(src, w, h)
-        Backdrop.offer(src, soft)
+        if (backdrop) Backdrop.offer(src, soft) else Backdrop.measure(src, soft)
         return toHardware(soft)
     }
 
@@ -335,14 +369,19 @@ object ImageLoader {
         val parsed = uri.toUri()
         return when (parsed.scheme?.lowercase()) {
             "https" -> {
+                // Closed, not disconnected, after a full read: the connection is reused (no new
+                // TLS handshake per image).
                 val c = URL(uri).openConnection() as HttpURLConnection
+                var bytes: ByteArray? = null
                 try {
                     c.connectTimeout = CONNECT_TIMEOUT_MS
                     c.readTimeout = READ_TIMEOUT_MS
-                    if (c.responseCode != HttpURLConnection.HTTP_OK) null
-                    else readLimited(c.inputStream)
+                    if (c.responseCode == HttpURLConnection.HTTP_OK) {
+                        bytes = c.inputStream.use { readLimited(it) }
+                    }
+                    bytes
                 } finally {
-                    c.disconnect()
+                    if (bytes == null) c.disconnect()
                 }
             }
             "content",
