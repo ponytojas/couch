@@ -19,12 +19,15 @@ import dev.ponytojas.couch.core.DockOrder
 import dev.ponytojas.couch.core.FocusNav
 import dev.ponytojas.couch.core.FocusState
 import dev.ponytojas.couch.core.HeroRotation
+import dev.ponytojas.couch.core.IdleGate
+import dev.ponytojas.couch.core.IdleMode
 import dev.ponytojas.couch.core.InputKind
 import dev.ponytojas.couch.core.InputList
 import dev.ponytojas.couch.core.InputOverride
 import dev.ponytojas.couch.core.InputOverrides
 import dev.ponytojas.couch.core.LaunchPolicy
 import dev.ponytojas.couch.core.OkAction
+import dev.ponytojas.couch.core.OkPress
 import dev.ponytojas.couch.core.OkRoute
 import dev.ponytojas.couch.core.RotationMemory
 import dev.ponytojas.couch.core.RotationTimer
@@ -102,6 +105,9 @@ sealed interface SettingsRow {
 
     /** Seconds between rest-hero rotations; OK cycles 30 / 45 / 60 / off. */
     data object Rotation : SettingsRow
+
+    /** Minutes without a key before idle mode; OK cycles 1 / 2 / 5 / off. */
+    data object Idle : SettingsRow
 
     /** One TV input: OK renames it, MENU hides or shows it in the pill panel. */
     data class Input(val input: TvInput) : SettingsRow
@@ -253,7 +259,17 @@ class HomeState(
 
     private var leftFirstApp by mutableStateOf(false)
     private var editBackup: List<String>? = null
-    private var okLong = false
+    private val ok = OkPress()
+    private val idleGate = IdleGate()
+
+    /** Minutes without a key before idle mode, 0 = off (persisted). */
+    var idleMinutes by mutableStateOf(prefs.idleMinutes)
+        private set
+
+    /** True while idle mode shows only the hero art; any key wakes it (and is consumed). */
+    var idle by mutableStateOf(false)
+        private set
+
     private var lastLoad = mutableLongStateOf(0L)
     private var reloadJob: Job? = null
     private var shelfJob: Job? = null
@@ -280,6 +296,7 @@ class HomeState(
         hiddenApps.map { SettingsRow.Unhide(it) } +
             SettingsRow.TmdbKey +
             SettingsRow.Rotation +
+            SettingsRow.Idle +
             allInputs.map { SettingsRow.Input(it) }
     }
 
@@ -481,7 +498,35 @@ class HomeState(
 
     fun onResumedChanged(on: Boolean) {
         resumed = on
+        // Another app on top, or the system's own screensaver: couch yields, awake and counting
+        // anew.
+        idleGate.wake(SystemClock.elapsedRealtime())
+        idle = false
         syncRotation()
+    }
+
+    /**
+     * Idle mode may run: couch on top, the home screen at rest (no panel, sheet, dialog or edit).
+     */
+    private val idleEligible: Boolean
+        get() =
+            resumed &&
+                !safeMode &&
+                screen == Screen.HOME &&
+                !editing &&
+                !panelOpen &&
+                nav.row(focus.index) == 0
+
+    /** Call about once a second while idle mode is enabled. */
+    fun idleTick() {
+        val now = SystemClock.elapsedRealtime()
+        val next = idleGate.tick(now, idleMinutes, idleEligible)
+        if (next != idle) idle = next
+    }
+
+    /** HOME pressed. While idle it only wakes the screen; otherwise back to the first app. */
+    fun onHome() {
+        if (idleGate.wake(SystemClock.elapsedRealtime())) idle = false else goHome()
     }
 
     private fun nextRotItem(): RotItem? {
@@ -820,6 +865,13 @@ class HomeState(
     fun onKey(e: KeyEvent): Boolean {
         val down = e.action == KeyEvent.ACTION_DOWN
         val first = down && e.repeatCount == 0
+        if (!IdleMode.passesThrough(e.keyCode)) {
+            val now = SystemClock.elapsedRealtime()
+            // The key that wakes the idle screen (press and release) is consumed: it does nothing.
+            val consumed = idleGate.onKey(e.keyCode, down, now)
+            if (idle && !idleGate.idle) idle = false
+            if (consumed) return true
+        }
         if (down) timer.reset(SystemClock.elapsedRealtime())
         return when (e.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> dir(Dir.UP, down)
@@ -829,12 +881,11 @@ class HomeState(
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER,
             KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                if (first) okLong = false
-                if (down && e.repeatCount == 1 && !okLong) {
-                    okLong = true
-                    longOk()
+                when (ok.onKey(down, e.repeatCount)) {
+                    OkPress.Result.LONG -> longOk()
+                    OkPress.Result.SHORT -> activate()
+                    OkPress.Result.NONE -> Unit
                 }
-                if (!down && !okLong) activate()
                 true
             }
             KeyEvent.KEYCODE_MENU -> {
@@ -1017,6 +1068,10 @@ class HomeState(
                 rotationSeconds = HeroRotation.next(rotationSeconds)
                 prefs.rotationSeconds = rotationSeconds
                 syncRotation()
+            }
+            SettingsRow.Idle -> {
+                idleMinutes = IdleMode.next(idleMinutes)
+                prefs.idleMinutes = idleMinutes
             }
             is SettingsRow.Input -> {
                 val input = row.input

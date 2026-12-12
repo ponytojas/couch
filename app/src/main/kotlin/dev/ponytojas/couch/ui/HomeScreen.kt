@@ -1,6 +1,7 @@
 package dev.ponytojas.couch.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp
 import dev.ponytojas.couch.core.GridGeometry
 import dev.ponytojas.couch.core.GridScroll
+import dev.ponytojas.couch.core.IdleMode
 import dev.ponytojas.couch.core.Zone
 import dev.ponytojas.couch.gen.Tokens
 import dev.ponytojas.couch.img.Backdrop
@@ -56,6 +58,7 @@ import kotlinx.coroutines.launch
 
 private const val PREFETCH_DELAY_MS = 1_500L
 private const val ROTATION_POLL_MS = 500L
+private const val IDLE_POLL_MS = 1_000L
 private const val CANVAS_RATIO = 9f / 16f
 
 /** Icons darker than this (mean luminance 0..1) get the light rim on focus. */
@@ -133,6 +136,14 @@ fun HomeScreen(state: HomeState) {
                 state.rotationTick()
             }
         }
+        // Idle mode: a once-a-second clock, only while the setting is on.
+        LaunchedEffect(state.idleMinutes > 0) {
+            if (state.idleMinutes == 0) return@LaunchedEffect
+            while (true) {
+                state.idleTick()
+                delay(IDLE_POLL_MS)
+            }
+        }
         val neighbours = state.neighbourArt
         LaunchedEffect(neighbours) {
             delay(Tokens.Motion.normal.toLong())
@@ -146,47 +157,88 @@ fun HomeScreen(state: HomeState) {
                 label = "reveal",
             )
         val step = s.px(Metrics.dockStep)
+        // Idle mode: the chrome fades out as one layer (alpha only) and the art drifts slowly; both
+        // are read in the layer lambdas, so nothing recomposes per frame. Low-resolution art
+        // (a kept picture, a banner) stays still.
+        val chrome by
+            animateFloatAsState(
+                if (state.idle) 0f else 1f,
+                tween(
+                    if (state.idle) Tokens.Motion.expressive else Tokens.Motion.normal,
+                    easing = Tokens.Motion.standardEasing,
+                ),
+                label = "chrome",
+            )
+        val drift = remember { Animatable(0f) }
+        val drifting = state.idle && !spec.keepArt && (spec.art != null || spec.waiting)
+        LaunchedEffect(drifting) {
+            if (drifting) {
+                while (true) {
+                    drift.animateTo(1f, tween(Tokens.Motion.ambient, easing = EaseInOutSine))
+                    drift.animateTo(0f, tween(Tokens.Motion.ambient, easing = EaseInOutSine))
+                }
+            } else {
+                drift.animateTo(
+                    0f,
+                    tween(Tokens.Motion.normal, easing = Tokens.Motion.standardEasing),
+                )
+            }
+        }
 
         Box(Modifier.fillMaxSize()) {
-            Background(hero) { topAlpha }
-
-            // The dock panel is its own layer that only translates with the grid scroll, so its
-            // display list is not redrawn while the grid scrolls (the glass moves with its row).
-            // The rounded clip is the layer's own (a fast analytic one), not a path clip.
             Box(
-                Modifier.offset { IntOffset(s.px(Tokens.Layout.dockInsetX).roundToInt(), 0) }
-                    .offset { IntOffset(0, s.px(Tokens.Layout.dockTop).roundToInt()) }
-                    .size(s.dp(Metrics.dockW), s.dp(Metrics.dockH))
-                    .graphicsLayer {
+                Modifier.fillMaxSize().graphicsLayer {
+                    val d = drift.value
+                    scaleX = 1f + IdleMode.ZOOM * d
+                    scaleY = scaleX
+                    translationX = -size.width * IdleMode.PAN_X * d
+                    translationY = size.height * IdleMode.PAN_Y * d
+                }
+            ) {
+                Background(hero) { topAlpha }
+            }
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = chrome }) {
+
+                // The dock panel is its own layer that only translates with the grid scroll, so its
+                // display list is not redrawn while the grid scrolls (the glass moves with its
+                // row).
+                // The rounded clip is the layer's own (a fast analytic one), not a path clip.
+                Box(
+                    Modifier.offset { IntOffset(s.px(Tokens.Layout.dockInsetX).roundToInt(), 0) }
+                        .offset { IntOffset(0, s.px(Tokens.Layout.dockTop).roundToInt()) }
+                        .size(s.dp(Metrics.dockW), s.dp(Metrics.dockH))
+                        .graphicsLayer {
+                            translationY = -scroll.value + reveal * step
+                            // Scrolled away from the first row the panel settles back (alpha only,
+                            // so
+                            // its display list is not redrawn).
+                            alpha = lerp(DOCK_SCROLLED_ALPHA, 1f, topAlpha)
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                            shape = dockShape
+                            clip = true
+                        }
+                        .drawBehind { drawDock(s, hero) }
+                )
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
                         translationY = -scroll.value + reveal * step
-                        // Scrolled away from the first row the panel settles back (alpha only, so
-                        // its display list is not redrawn).
-                        alpha = lerp(DOCK_SCROLLED_ALPHA, 1f, topAlpha)
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                        shape = dockShape
-                        clip = true
                     }
-                    .drawBehind { drawDock(s, hero) }
-            )
-            Box(
-                Modifier.fillMaxSize().graphicsLayer {
-                    translationY = -scroll.value + reveal * step
+                ) {
+                    Grid(state, shownRows, g) { top ->
+                        GridScroll.edgeAlpha(top - scroll.value / unit, g)
+                    }
                 }
-            ) {
-                Grid(state, shownRows, g) { top ->
-                    GridScroll.edgeAlpha(top - scroll.value / unit, g)
-                }
-            }
 
-            Box(
-                Modifier.fillMaxSize().graphicsLayer {
-                    alpha = topAlpha
-                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        alpha = topAlpha
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                    }
+                ) {
+                    Shelf(state, spec) { reveal }
                 }
-            ) {
-                Shelf(state, spec) { reveal }
+                Pill(state, hero)
             }
-            Pill(state, hero)
             if (state.screen == Screen.SETTINGS) SettingsPanel(state)
         }
     }

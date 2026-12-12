@@ -84,6 +84,18 @@ class PrefsTest {
     }
 
     @Test
+    fun idleMinutesDefaultTwoPersistAndRejectOthers() {
+        val store = MemPrefs()
+        assertEquals(2, Prefs(store).idleMinutes)
+        Prefs(store).idleMinutes = 5
+        assertEquals(5, Prefs(store).idleMinutes)
+        Prefs(store).idleMinutes = 0
+        assertEquals(0, Prefs(store).idleMinutes)
+        Prefs(store).idleMinutes = 3
+        assertEquals(2, Prefs(store).idleMinutes)
+    }
+
+    @Test
     fun inputOverridesPersistByInputId() {
         val store = MemPrefs()
         assertEquals(emptyMap<String, InputOverride>(), Prefs(store).inputOverrides)

@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import dev.ponytojas.couch.core.DockOrder
 import dev.ponytojas.couch.core.HeroRotation
+import dev.ponytojas.couch.core.IdleMode
 import dev.ponytojas.couch.core.InputOverride
 import dev.ponytojas.couch.core.InputOverrides
 
@@ -18,6 +19,11 @@ class Prefs(private val sp: SharedPreferences) {
     var rotationSeconds: Int
         get() = HeroRotation.sanitize(sp.getInt(KEY_ROTATION, HeroRotation.DEFAULT_SECONDS))
         set(v) = sp.edit { putInt(KEY_ROTATION, HeroRotation.sanitize(v)) }
+
+    /** Minutes without a key before idle mode (1, 2, 5) or 0 = off; see [IdleMode]. */
+    var idleMinutes: Int
+        get() = IdleMode.sanitize(sp.getInt(KEY_IDLE, IdleMode.DEFAULT_MINUTES))
+        set(v) = sp.edit { putInt(KEY_IDLE, IdleMode.sanitize(v)) }
 
     var order: List<String>
         get() = sp.getString(KEY_ORDER, "")!!.split('\n').filter { it.isNotEmpty() }
@@ -52,6 +58,7 @@ class Prefs(private val sp: SharedPreferences) {
         const val KEY_HIDDEN = "hidden"
         const val KEY_ASKED = "permission_asked"
         const val KEY_INPUTS = "tv_inputs"
+        const val KEY_IDLE = "idle_minutes"
         const val KEY_ROTATION = "hero_rotation_seconds"
         const val KEY_CRASHES = "early_crashes"
     }

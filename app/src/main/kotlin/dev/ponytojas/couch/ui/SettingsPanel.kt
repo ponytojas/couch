@@ -109,6 +109,15 @@ fun SettingsPanel(state: HomeState) {
                         )
                         Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
                     }
+                    SettingsRow.Idle -> {
+                        Spacer(Modifier.height(s.dp(Tokens.Space.s6)))
+                        CText(
+                            stringResource(R.string.panel_idle),
+                            Tokens.Type.sm,
+                            Tokens.Palette.textMuted,
+                        )
+                        Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
+                    }
                     is SettingsRow.Input ->
                         if (i == 0 || rows[i - 1] !is SettingsRow.Input) {
                             Spacer(Modifier.height(s.dp(Tokens.Space.s6)))
@@ -139,6 +148,9 @@ fun SettingsPanel(state: HomeState) {
                                 stringResource(R.string.panel_rotation_off)
                             else
                                 stringResource(R.string.panel_rotation_every, state.rotationSeconds)
+                        SettingsRow.Idle ->
+                            if (state.idleMinutes == 0) stringResource(R.string.panel_idle_off)
+                            else stringResource(R.string.panel_idle_after, state.idleMinutes)
                     }
                 val selected = i == state.settingsIndex
                 val view = remember { BringIntoViewRequester() }

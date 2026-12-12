@@ -134,7 +134,7 @@ class HomeActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         // HOME while home: back to the first app.
-        if (intent.hasCategory(android.content.Intent.CATEGORY_HOME)) state.goHome()
+        if (intent.hasCategory(android.content.Intent.CATEGORY_HOME)) state.onHome()
     }
 
     // androidx marks ComponentActivity.dispatchKeyEvent @RestrictTo; overriding Activity's is

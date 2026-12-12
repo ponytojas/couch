@@ -48,4 +48,7 @@
     <string name="panel_rotation">Fondo del inicio</string>
     <string name="panel_rotation_every">Cambiar cada %1$d s (OK para cambiar)</string>
     <string name="panel_rotation_off">Desactivado (OK para cambiar)</string>
+    <string name="panel_idle">Reposo de pantalla</string>
+    <string name="panel_idle_after">Tras %1$d min sin usar el mando (OK para cambiar)</string>
+    <string name="panel_idle_off">Desactivado (OK para cambiar)</string>
 </resources>
