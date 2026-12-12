@@ -28,6 +28,13 @@ val Inter =
         Font(R.font.inter_bold, FontWeight.Bold),
     )
 
+/** Inter Display (OFL, Inter 4.1, Latin subset) for titles, the clock and anything large. */
+val InterDisplay =
+    FontFamily(
+        Font(R.font.inter_display_semibold, FontWeight.Medium),
+        Font(R.font.inter_display_bold, FontWeight.Bold),
+    )
+
 /** Text sized from the type scale (canvas px) through the single [Scale] helper. */
 @Composable
 fun CText(
@@ -49,7 +56,7 @@ fun CText(
         style =
             TextStyle(
                 color = color,
-                fontFamily = Inter,
+                fontFamily = if (display) InterDisplay else Inter,
                 fontSize = s.sp(size),
                 fontWeight = FontWeight(weight),
                 lineHeight =

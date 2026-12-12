@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import dev.ponytojas.couch.core.CrashTracker
 import dev.ponytojas.couch.data.Prefs
+import dev.ponytojas.couch.data.Secrets
 import dev.ponytojas.couch.img.ImageLoader
 
 class CouchApp : Application() {
@@ -21,6 +22,7 @@ class CouchApp : Application() {
         prefs = Prefs(this)
         safeMode = CrashTracker.safeMode(prefs.crashCount)
         ImageLoader.init(this)
+        Secrets.init(this)
         val started = SystemClock.elapsedRealtime()
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
