@@ -492,7 +492,10 @@ class HomeState(
                     }
             if (top != null) return heroOf(Recommendation(top, app))
         }
-        return HeroSpec(app?.label, banner = bannerOf(app), keepArt = true)
+        // Low-resolution apps (YouTube) show no heading at rest: only the kept picture (user
+        // decision).
+        val title = app?.label?.takeUnless { ArtPolicy.lowRes(app.pkg) }
+        return HeroSpec(title, banner = bannerOf(app), keepArt = true)
     }
 
     private fun heroOf(rec: Recommendation): HeroSpec {
