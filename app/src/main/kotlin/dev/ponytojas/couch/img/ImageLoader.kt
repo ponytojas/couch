@@ -221,6 +221,19 @@ object ImageLoader {
         }
     }
 
+    /** Puts [src] at card size on disk without keeping it in memory; no-op when already there. */
+    suspend fun prefetch(src: ImageSrc.Uri, w: Int, h: Int) {
+        if (peek(src, w, h) != null) return
+        withContext(dispatcher) {
+            try {
+                if (File(diskDir, hash(memKey(src, w, h))).exists()) return@withContext
+                loadUriSoft(src, w, h)?.recycle()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {}
+        }
+    }
+
     /** Bakes the legibility gradients into the art, row by row (see [Shade]). */
     private fun shadeHero(bmp: Bitmap, side: Boolean) {
         val row = IntArray(HERO_W)

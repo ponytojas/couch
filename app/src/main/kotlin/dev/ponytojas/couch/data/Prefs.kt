@@ -33,6 +33,16 @@ class Prefs(private val sp: SharedPreferences) {
         get() = sp.getStringSet(KEY_HIDDEN, emptySet())!!.toSet()
         set(v) = sp.edit { putStringSet(KEY_HIDDEN, v) }
 
+    /** Apps the user does not want recommendations from (no subscription). */
+    var mutedApps: Set<String>
+        get() = sp.getStringSet(KEY_MUTED, emptySet())!!.toSet()
+        set(v) = sp.edit { putStringSet(KEY_MUTED, v) }
+
+    /** Saved, seen and dismissed titles. */
+    var marks: Marks
+        get() = MarkBook.decode(sp.getString(KEY_MARKS, "")!!)
+        set(v) = sp.edit { putString(KEY_MARKS, MarkBook.encode(v)) }
+
     var permissionAsked: Boolean
         get() = sp.getBoolean(KEY_ASKED, false)
         set(v) = sp.edit { putBoolean(KEY_ASKED, v) }
@@ -63,6 +73,8 @@ class Prefs(private val sp: SharedPreferences) {
     private companion object {
         const val KEY_ORDER = "order"
         const val KEY_HIDDEN = "hidden"
+        const val KEY_MUTED = "rec_muted"
+        const val KEY_MARKS = "title_marks"
         const val KEY_ASKED = "permission_asked"
         const val KEY_INPUTS = "tv_inputs"
         const val KEY_IDLE = "idle_minutes"

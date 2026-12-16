@@ -127,6 +127,12 @@ object Tmdb {
     /** Card-sized backdrop (the row cards are 400 px wide, so 780 is plenty). */
     fun cardUrl(path: String) = "$IMAGES/w780$path"
 
+    /** List-sized backdrop. */
+    fun thumbUrl(path: String) = "$IMAGES/w300$path"
+
+    /** Films, series and people by name, best match first. */
+    fun searchAllPath(text: String) = "/3/search/multi?language=$LANGUAGE&query=${encode(text)}"
+
     fun searchPath(q: TmdbQuery): String {
         val year =
             q.year?.let {

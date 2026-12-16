@@ -53,6 +53,7 @@ import dev.ponytojas.couch.img.Backdrop
 import dev.ponytojas.couch.img.ImageLoader
 import dev.ponytojas.couch.img.ImageSrc
 import dev.ponytojas.couch.img.rememberImage
+import dev.ponytojas.couch.tmdb.Tmdb
 import kotlin.math.roundToInt
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -62,6 +63,7 @@ import kotlinx.coroutines.withContext
 private const val PREFETCH_DELAY_MS = 1_500L
 private const val ROTATION_POLL_MS = 500L
 private const val IDLE_POLL_MS = 1_000L
+private const val QUIET_POLL_MS = 2_000L
 
 /** About 15 steps a second for the idle drift (see HomeScreen). */
 private const val DRIFT_STEP_MS = 66L
@@ -162,6 +164,21 @@ fun HomeScreen(state: HomeState) {
             delay(Tokens.Motion.normal.toLong())
             neighbours.forEach { ImageLoader.prefetchHero(it) }
         }
+        // Today's pictures go to disk while nobody is using the remote, one by one: the first walk
+        // through the row then decodes small files instead of downloading.
+        val upcoming = state.upcomingArt
+        LaunchedEffect(upcoming, state.resumed) {
+            if (!state.resumed) return@LaunchedEffect
+            for (path in upcoming) {
+                while (!state.quiet()) delay(QUIET_POLL_MS)
+                ImageLoader.prefetchHero(ImageSrc.Uri(Tmdb.backdropUrl(path)))
+                ImageLoader.prefetch(
+                    ImageSrc.Uri(Tmdb.cardUrl(path)),
+                    s.pxInt(Metrics.cardW),
+                    s.pxInt(Metrics.cardH),
+                )
+            }
+        }
         val hero = rememberHero(spec.art, spec.banner, spec.keepArt)
         val reveal by
             animateFloatAsState(
@@ -259,6 +276,7 @@ fun HomeScreen(state: HomeState) {
                 Pill(state, hero)
             }
             if (state.screen == Screen.SETTINGS) SettingsPanel(state)
+            if (state.screen == Screen.BROWSE) BrowsePanel(state)
             state.detail?.let { DetailSheet(state, it) }
         }
     }

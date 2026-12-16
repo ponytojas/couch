@@ -37,14 +37,20 @@ import dev.ponytojas.couch.core.OkRoute
 import dev.ponytojas.couch.core.RefreshPolicy
 import dev.ponytojas.couch.core.RotationMemory
 import dev.ponytojas.couch.core.RotationTimer
+import dev.ponytojas.couch.core.SheetNav
 import dev.ponytojas.couch.core.SystemInput
 import dev.ponytojas.couch.core.TvInput
 import dev.ponytojas.couch.core.WatchNextItem
 import dev.ponytojas.couch.core.Zone
 import dev.ponytojas.couch.data.AppEntry
 import dev.ponytojas.couch.data.AppSource
+import dev.ponytojas.couch.data.Mark
+import dev.ponytojas.couch.data.MarkBook
+import dev.ponytojas.couch.data.MarkKind
+import dev.ponytojas.couch.data.Marks
 import dev.ponytojas.couch.data.Prefs
 import dev.ponytojas.couch.data.Secrets
+import dev.ponytojas.couch.data.TitleId
 import dev.ponytojas.couch.data.TitleLinkSource
 import dev.ponytojas.couch.data.TvInputSource
 import dev.ponytojas.couch.data.WatchNextSource
@@ -79,6 +85,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 enum class Screen {
     HOME,
     SETTINGS,
+
+    /** "Mi lista" and the search. */
+    BROWSE,
 }
 
 enum class Access {
@@ -92,8 +101,10 @@ enum class CardAction {
     EXIT_SAFE_MODE,
 }
 
-/** A title that plays in an app installed on this TV; [because]: the watched title behind it. */
-data class Recommendation(val e: Enrichment, val app: AppEntry, val because: String? = null)
+/**
+ * A title that plays in an app installed on this TV; [note]: why it is here, when there is a why.
+ */
+data class Recommendation(val e: Enrichment, val app: AppEntry, val note: String? = null)
 
 sealed interface ShelfCard {
     /** The same card before and after the row changed. */
@@ -136,6 +147,12 @@ sealed interface Tile {
 sealed interface SettingsRow {
     data class Unhide(val app: AppEntry) : SettingsRow
 
+    /** A streaming app: OK turns its recommendations on or off. */
+    data class Recommend(val app: AppEntry, val on: Boolean) : SettingsRow
+
+    /** Forgets every "seen" and "not interested". */
+    data class Restore(val count: Int) : SettingsRow
+
     data object TmdbKey : SettingsRow
 
     /** Seconds between rest-hero rotations; OK cycles 30 / 45 / 60 / off. */
@@ -166,7 +183,31 @@ sealed interface PanelEntry {
 
     data object CouchSettings : PanelEntry
 
+    data object Library : PanelEntry
+
     data class Input(val input: TvInput) : PanelEntry
+}
+
+sealed interface BrowseRow {
+    data object Search : BrowseRow
+
+    /** [app]: the user's app that plays it, or null. */
+    data class Title(val e: Enrichment, val app: AppEntry?) : BrowseRow
+}
+
+/** A search under way ([results] null) or answered. */
+data class SearchState(
+    val query: String,
+    val results: List<Enrichment>? = null,
+    val failed: Boolean = false,
+)
+
+enum class SheetAction {
+    OPEN,
+    SAVE,
+    SEEN,
+    DISMISS,
+    CLOSE,
 }
 
 /** What the long-pressed card is: what the detail sheet knows before (or without) TMDB. */
@@ -191,14 +232,14 @@ sealed interface DetailLoad {
 }
 
 /**
- * The open detail sheet; [button] 0 = open in the app, 1 = close. [card] is what "open" opens, even
- * when the row changed under the sheet.
+ * The open detail sheet. [card] is what "open" opens, even when the row changed under the sheet;
+ * null for a title none of the user's apps plays.
  */
 data class DetailState(
     val target: DetailTarget,
     val load: DetailLoad,
-    val card: ShelfCard,
-    val button: Int = 0,
+    val card: ShelfCard?,
+    val button: SheetAction,
 )
 
 /** The result of a TMDB lookup for one item; a failed lookup is retried after [RETRY_MS]. */
@@ -289,7 +330,7 @@ class HomeState(
 
     /** The panel's entries: TV settings, couch settings, then the inputs not hidden. */
     val panelEntries: List<PanelEntry> by derivedStateOf {
-        listOf(PanelEntry.TvSettings, PanelEntry.CouchSettings) +
+        listOf(PanelEntry.TvSettings, PanelEntry.CouchSettings, PanelEntry.Library) +
             InputList.visible(allInputs).map { PanelEntry.Input(it) }
     }
 
@@ -348,6 +389,23 @@ class HomeState(
 
     /** The same for titles that came from an app's own list, by app and TMDB id. */
     private var knownLinks = emptyMap<LinkKey, TitleLink>()
+
+    /** What the user said about titles (saved, seen, not interested), and which apps stay quiet. */
+    private var marks by mutableStateOf(prefs.marks)
+    private var muted by mutableStateOf(prefs.mutedApps)
+
+    /** Details of the saved titles, by id. */
+    private var savedTitles by mutableStateOf<Map<TitleId, Enrichment>>(emptyMap())
+
+    var search by mutableStateOf<SearchState?>(null)
+        private set
+
+    private var searchJob: Job? = null
+    var browseIndex by mutableStateOf(0)
+        private set
+
+    /** Last key (elapsed realtime): pictures are only prepared while the remote rests. */
+    private var lastKeyAt = 0L
 
     /** TMDB provider id to the packages that play it (runtime list over the fallback ids). */
     private var providerTable by mutableStateOf(ProviderMap.FALLBACK)
@@ -413,6 +471,19 @@ class HomeState(
             .filter { it.pkg !in hidden && !LaunchPolicy.hiddenByPolicy(it.pkg, inst) }
     }
 
+    /** The apps titles are recommended from. */
+    private val recApps: Map<String, AppEntry> by derivedStateOf {
+        visibleApps.filter { it.pkg !in muted }.associateBy { it.pkg }
+    }
+
+    private fun Enrichment.ref() = TitleId(type, id)
+
+    private fun wanted(e: Enrichment) = !MarkBook.rejected(marks, e.ref())
+
+    /** The user's app that plays [e], or null. */
+    private fun appFor(e: Enrichment): AppEntry? =
+        ProviderMap.resolve(e.providers, recApps.keys, providerTable)?.let { recApps[it] }
+
     val tiles: List<Tile> by derivedStateOf { visibleApps.map { Tile.App(it) } }
 
     val hiddenApps: List<AppEntry> by derivedStateOf {
@@ -422,6 +493,15 @@ class HomeState(
 
     val settingsRows: List<SettingsRow> by derivedStateOf {
         hiddenApps.map { SettingsRow.Unhide(it) } +
+            visibleApps
+                .filter { ProviderMap.isProviderApp(it.pkg) }
+                .map { SettingsRow.Recommend(it, it.pkg !in muted) } +
+            listOfNotNull(
+                marks.values
+                    .count { it.kind != MarkKind.SAVED }
+                    .takeIf { it > 0 }
+                    ?.let { SettingsRow.Restore(it) }
+            ) +
             SettingsRow.TmdbKey +
             SettingsRow.Rotation +
             SettingsRow.Idle +
@@ -444,7 +524,14 @@ class HomeState(
 
     /** Continue Watching across all visible apps: what is not finished, most recent first. */
     private val continueWatching: List<WatchNextItem> by derivedStateOf {
-        watched.filterNot { Episodes.finished(it, latestAired(it)) }.take(ContinueWatching.SHOWN)
+        watched
+            .filterNot { Episodes.finished(it, latestAired(it)) || rejected(it) }
+            .take(ContinueWatching.SHOWN)
+    }
+
+    private fun rejected(item: WatchNextItem): Boolean {
+        val e = looked(item)?.e ?: return false
+        return MarkBook.hidesWatching(marks, e.ref(), item.engagedAt)
     }
 
     private fun latestAired(item: WatchNextItem) =
@@ -457,18 +544,26 @@ class HomeState(
         }
 
     /**
-     * Titles playable in an installed, visible app and not started yet: picks for what is being
-     * watched, then trending, then each provider's popular ones.
+     * Titles playable in the user's apps, not started yet nor turned down: the saved ones, picks
+     * for what is being watched, then trending, then each provider's popular ones.
      */
     private val recommendations: List<Recommendation> by derivedStateOf {
         if (safeMode) return@derivedStateOf emptyList()
-        val byPkg = visibleApps.associateBy { it.pkg }
+        val byPkg = recApps
         val watching = watched.mapTo(HashSet()) { Tmdb.normalize(it.title) }
-        fun playable(e: Enrichment, because: String? = null): Recommendation? =
-            ProviderMap.resolve(e.providers, byPkg.keys, providerTable)?.let {
-                Recommendation(e, byPkg.getValue(it), because)
+        fun playable(e: Enrichment, note: (String) -> String? = { null }): Recommendation? =
+            appFor(e)?.let { Recommendation(e, it, note(it.label)) }
+        val saved = savedRows.mapNotNull { row ->
+            playable(row.e) {
+                context.getString(
+                    if (isNews(row.e)) R.string.rec_saved_new else R.string.rec_saved,
+                    it,
+                )
             }
-        val personal = forYou.mapNotNull { (e, because) -> playable(e, because) }
+        }
+        val personal = forYou.mapNotNull { (e, because) ->
+            playable(e) { context.getString(R.string.rec_because, because, it) }
+        }
         val fromTrending = trending.mapNotNull { playable(it) }
         // Trending is worldwide and short, so a provider with little in it (Apple TV+) gets its
         // own popular titles in Spain too, one app after another.
@@ -478,13 +573,61 @@ class HomeState(
                     byPkg[pkg]?.let { app -> list.map { Recommendation(it, app) } }
                 }
             )
-        (personal + fromTrending + fromProviders)
-            .filter { it.e.backdrop != null && Tmdb.normalize(it.e.title) !in watching }
+        (saved + personal + fromTrending + fromProviders)
+            .filter {
+                wanted(it.e) && it.e.backdrop != null && Tmdb.normalize(it.e.title) !in watching
+            }
             .distinctBy { it.e.type to it.e.id }
     }
 
+    private fun isNews(e: Enrichment) = marks[e.ref()]?.isNews(System.currentTimeMillis()) == true
+
+    /** "Mi lista", last saved first; a title not loaded yet still has its name. */
+    private val savedRows: List<BrowseRow.Title> by derivedStateOf {
+        marks.entries
+            .filter { it.value.kind == MarkKind.SAVED }
+            .sortedByDescending { it.value.at }
+            .map { (id, m) ->
+                val e =
+                    savedTitles[id]
+                        ?: Enrichment(
+                            id.id,
+                            id.type,
+                            m.title,
+                            backdrop = null,
+                            logo = null,
+                            year = null,
+                            genre = null,
+                            rating = null,
+                            providers = emptyList(),
+                        )
+                BrowseRow.Title(e, appFor(e))
+            }
+    }
+
+    /** The search entry, then the results or the saved titles. */
+    val browseRows: List<BrowseRow> by derivedStateOf {
+        val found = search
+        listOf(BrowseRow.Search) +
+            if (found == null) savedRows
+            else found.results.orEmpty().map { BrowseRow.Title(it, appFor(it)) }
+    }
+
+    /** TMDB is needed to search; offline still lets the user try. */
+    val canSearch: Boolean
+        get() = enrichActive
+
+    /** Backdrops the row and the dock will want today (see the home screen's prefetch). */
+    val upcomingArt: List<String> by derivedStateOf {
+        recommendations.take(PREPARED_ART).mapNotNull { it.e.backdrop }
+    }
+
+    /** True while the remote has been resting for a moment. */
+    fun quiet() = SystemClock.elapsedRealtime() - lastKeyAt > QUIET_MS
+
     /**
-     * The content row above the dock: what asks for something, Continue Watching, then trending.
+     * The content row above the dock: a saved title that just became available, what asks for
+     * something, Continue Watching, then trending.
      */
     val shelfCards: List<ShelfCard> by derivedStateOf {
         if (safeMode) {
@@ -497,6 +640,8 @@ class HomeState(
             )
         }
         val out = ArrayList<ShelfCard>(consoleCards)
+        val (news, rest) = recommendations.partition { isNews(it.e) }
+        news.forEach { out += ShelfCard.Recommended(it) }
         if (access != Access.GRANTED) {
             val denied = access == Access.DENIED
             out +=
@@ -508,7 +653,7 @@ class HomeState(
         } else {
             continueWatching.forEach { out += ShelfCard.Content(it) }
         }
-        recommendations.forEach { out += ShelfCard.Recommended(it) }
+        rest.forEach { out += ShelfCard.Recommended(it) }
         out
     }
 
@@ -599,14 +744,15 @@ class HomeState(
                 }
                 .map { RotItem.Content(it) }
         val tops =
-            if (!enrichActive) emptyList()
+            if (!enrichActive || app.pkg in muted) emptyList()
             else
                 (providerTops[app.pkg]
                         .orEmpty()
-                        .filter { it.backdrop != null }
+                        .filter { it.backdrop != null && wanted(it) }
                         .ifEmpty {
                             trending.filter {
                                 it.backdrop != null &&
+                                    wanted(it) &&
                                     ProviderMap.plays(it.providers, app.pkg, providerTable)
                             }
                         })
@@ -722,11 +868,12 @@ class HomeState(
      */
     private fun dockHero(): HeroSpec {
         val app = dockApp
-        if (app != null && enrichActive) {
+        if (app != null && enrichActive && app.pkg !in muted) {
             val top =
-                providerTops[app.pkg]?.firstOrNull { it.backdrop != null }
+                providerTops[app.pkg]?.firstOrNull { it.backdrop != null && wanted(it) }
                     ?: trending.firstOrNull {
                         it.backdrop != null &&
+                            wanted(it) &&
                             ProviderMap.plays(it.providers, app.pkg, providerTable)
                     }
             if (top != null) return heroOf(Recommendation(top, app))
@@ -742,9 +889,7 @@ class HomeState(
         return HeroSpec(
             title = e.title,
             meta = e.metaLine,
-            line =
-                if (rec.because == null) context.getString(R.string.rec_available, rec.app.label)
-                else context.getString(R.string.rec_because, rec.because, rec.app.label),
+            line = rec.note ?: context.getString(R.string.rec_available, rec.app.label),
             art = e.backdrop?.let { ImageSrc.Uri(Tmdb.backdropUrl(it)) },
             logo = e.logo?.let { ImageSrc.Uri(Tmdb.logoUrl(it)) },
             banner = bannerOf(rec.app),
@@ -810,8 +955,16 @@ class HomeState(
     /** Picks for the latest titles being watched; cached like everything else from TMDB. */
     private suspend fun loadForYou() {
         if (!enrichActive) return
-        val items = watched.filterNot { ArtPolicy.lowRes(it.pkg) }.take(FOR_YOU_SEEDS)
-        val apps = visibleApps.mapTo(HashSet()) { it.pkg }
+        // What was turned down says nothing about the user's taste; what was finished does.
+        val items =
+            watched
+                .filterNot { item ->
+                    ArtPolicy.lowRes(item.pkg) ||
+                        looked(item)?.e?.let { marks[it.ref()]?.kind == MarkKind.DISMISSED } == true
+                }
+                .take(FOR_YOU_SEEDS)
+        val apps = recApps.keys
+        val turnedDown = marks
         val table = providerTable
         val day = LocalDate.now().toEpochDay()
         // One at a time: a second caller then finds the first one's answers in the cache.
@@ -823,7 +976,8 @@ class HomeState(
                             .mapNotNull { tmdb.enrich(queryFor(it)) }
                             .distinctBy { it.type to it.id }
                     tmdb.forYou(seeds, day) {
-                        ProviderMap.resolve(it.providers, apps, table) != null
+                        !MarkBook.rejected(turnedDown, it.ref()) &&
+                            ProviderMap.resolve(it.providers, apps, table) != null
                     }
                 } catch (_: Throwable) {
                     emptyList()
@@ -1021,7 +1175,8 @@ class HomeState(
             .let { providerTable = ProviderMap.table(it) }
         val table = providerTable
         val day = LocalDate.now().toEpochDay()
-        val providerApps = visibleApps.map { it.pkg }.filter { ProviderMap.isProviderApp(it) }
+        val turnedDown = marks
+        val providerApps = recApps.keys.filter { ProviderMap.isProviderApp(it) }
         // Every provider's top list and the trending list at once (each fetches its details in
         // parallel too): on a cold cache this used to be dozens of calls in a row.
         loadTitleLinks()
@@ -1032,7 +1187,8 @@ class HomeState(
                     pkg to
                         try {
                             tmdb.published(links.of(pkg), day) {
-                                ProviderMap.plays(it.providers, pkg, table)
+                                !MarkBook.rejected(turnedDown, it.ref()) &&
+                                    ProviderMap.plays(it.providers, pkg, table)
                             }
                         } catch (_: Throwable) {
                             emptyList()
@@ -1043,7 +1199,9 @@ class HomeState(
                 async(Dispatchers.IO) {
                     pkg to
                         try {
-                            tmdb.providerTop(ProviderMap.idsOf(pkg, table), day)
+                            tmdb.providerTop(ProviderMap.idsOf(pkg, table), day) { type, id ->
+                                MarkBook.rejected(turnedDown, TitleId(type, id))
+                            }
                         } catch (_: Throwable) {
                             emptyList()
                         }
@@ -1083,6 +1241,7 @@ class HomeState(
             }
         }
         loadForYou()
+        loadSaved(news = true)
         // Out of reach (often: the TV woke up before its Wi-Fi) means what is shown is old, even
         // though the lists are not empty: try again soon.
         val complete = st != KeyState.OFFLINE && tmdb.unreachable == missesBefore
@@ -1093,6 +1252,33 @@ class HomeState(
                 "providers=${providerTops.mapValues { it.value.size }} forYou=${forYou.size} " +
                 "linked=${linkedCounts()}",
         )
+    }
+
+    /** Looks the saved titles up again; [news]: announce the ones that just became available. */
+    private suspend fun loadSaved(news: Boolean) {
+        val ids = marks.filterValues { it.kind == MarkKind.SAVED }.keys
+        if (ids.isEmpty()) return
+        val found =
+            withContext(Dispatchers.IO) {
+                ids.mapNotNull { id ->
+                    try {
+                        tmdb.title(id.type, id.id)?.let { id to it }
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+            }
+        keepingCard {
+            savedTitles = savedTitles + found
+            val plays = found.associate { (id, e) -> id to (appFor(e) != null) }
+            changeMarks(MarkBook.settle(marks, plays, System.currentTimeMillis(), news))
+        }
+    }
+
+    private fun changeMarks(next: Marks) {
+        if (next == marks) return
+        marks = next
+        prefs.marks = next
     }
 
     private suspend fun loadTitleLinks() {
@@ -1185,6 +1371,7 @@ class HomeState(
     fun onKey(e: KeyEvent): Boolean {
         val down = e.action == KeyEvent.ACTION_DOWN
         val first = down && e.repeatCount == 0
+        lastKeyAt = SystemClock.elapsedRealtime()
         if (!IdleMode.passesThrough(e.keyCode)) {
             val now = SystemClock.elapsedRealtime()
             // The key that wakes the idle screen (press and release) is consumed: it does nothing.
@@ -1226,6 +1413,7 @@ class HomeState(
             detail != null -> moveDetail(d)
             panelOpen -> movePanel(d)
             screen == Screen.SETTINGS -> moveSettings(d)
+            screen == Screen.BROWSE -> moveBrowse(d)
             editing -> moveInEdit(d)
             else -> {
                 val before = focus
@@ -1262,6 +1450,12 @@ class HomeState(
                 panelOpen = false
                 screen = Screen.SETTINGS
                 settingsIndex = 0
+            }
+            PanelEntry.Library -> {
+                panelOpen = false
+                search = null
+                browseIndex = 0
+                screen = Screen.BROWSE
             }
             is PanelEntry.Input -> openInput(entry.input)
             null -> Unit
@@ -1344,7 +1538,63 @@ class HomeState(
         focus = focus.copy(index = newIndex, desiredCol = nav.col(newIndex))
     }
 
+    // ---- my list and search -----------------------------------------------------------------
+
+    private fun moveBrowse(d: Dir) {
+        val last = browseRows.size - 1
+        when (d) {
+            Dir.UP -> browseIndex = maxOf(browseIndex - 1, 0)
+            Dir.DOWN -> browseIndex = minOf(browseIndex + 1, last)
+            else -> Unit
+        }
+    }
+
+    private fun activateBrowse() {
+        when (val row = browseRows.getOrNull(browseIndex)) {
+            BrowseRow.Search ->
+                if (canSearch)
+                    TextDialog.show(
+                        context,
+                        title = context.getString(R.string.browse_search),
+                        hint = context.getString(R.string.browse_search_hint),
+                        initial = search?.query.orEmpty(),
+                        masked = false,
+                        onDone = ::startSearch,
+                    )
+            is BrowseRow.Title -> openTitle(row)
+            null -> Unit
+        }
+    }
+
+    private fun startSearch(text: String) {
+        val query = text.trim()
+        searchJob?.cancel()
+        browseIndex = 0
+        search = if (query.isEmpty()) null else SearchState(query)
+        if (query.isEmpty()) return
+        searchJob = scope.launch {
+            val found =
+                withContext(Dispatchers.IO) {
+                    try {
+                        tmdb.search(query)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+            search = SearchState(query, found, failed = found == null)
+        }
+    }
+
+    private fun openTitle(row: BrowseRow.Title) {
+        val card = row.app?.let { ShelfCard.Recommended(Recommendation(row.e, it)) }
+        showDetail(targetOf(row.e, row.app), card, item = null)
+    }
+
     private fun activate() {
+        if (screen == Screen.BROWSE && detail == null) {
+            activateBrowse()
+            return
+        }
         // Where focus is decides what OK does, never what the hero shows: a dock or grid tile is
         // launched like any launcher does; only a card in the content row opens an item.
         when (
@@ -1379,6 +1629,7 @@ class HomeState(
         when (card) {
             is ShelfCard.Content -> launcher.openContent(card.item, allApps.associateBy { it.pkg })
             is ShelfCard.Recommended -> {
+                changeMarks(MarkBook.read(marks, card.rec.e.ref()))
                 // The title itself when its app publishes a link to it, else the app.
                 val link = linkOf(card.rec)
                 if (link == null) launcher.openApp(card.rec.app)
@@ -1403,6 +1654,21 @@ class HomeState(
                 hidden = hidden - row.app.pkg
                 prefs.hidden = hidden
                 settingsIndex = settingsIndex.coerceIn(0, settingsRows.size - 1)
+            }
+            is SettingsRow.Recommend -> {
+                val pkg = row.app.pkg
+                keepingCard { muted = if (row.on) muted + pkg else muted - pkg }
+                prefs.mutedApps = muted
+                scope.launch {
+                    // The user's own change of apps is no news about the saved titles.
+                    loadSaved(news = false)
+                    reloadTmdb()
+                }
+            }
+            is SettingsRow.Restore -> {
+                keepingCard { changeMarks(marks.filterValues { it.kind == MarkKind.SAVED }) }
+                settingsIndex = settingsIndex.coerceIn(0, settingsRows.size - 1)
+                scope.launch { reloadTmdb() }
             }
             SettingsRow.TmdbKey -> KeyDialog.show(context) { Secrets.setTmdbKey(it) }
             SettingsRow.Rotation -> {
@@ -1434,20 +1700,48 @@ class HomeState(
 
     private fun moveDetail(d: Dir) {
         val cur = detail ?: return
-        val button =
-            when (d) {
-                Dir.LEFT,
-                Dir.UP -> 0
-                Dir.RIGHT,
-                Dir.DOWN -> 1
-            }
+        val button = SheetNav.move(sheetRows(cur), cur.button, d)
         if (button != cur.button) detail = cur.copy(button = button)
     }
 
+    /**
+     * The sheet's buttons. Marks need to know which title it is; saving, that it is not started.
+     */
+    fun sheetRows(d: DetailState): List<List<SheetAction>> {
+        val open = if (d.card != null) listOf(SheetAction.OPEN) else emptyList()
+        if (d.target.e == null) return listOf(open + SheetAction.CLOSE)
+        val save = if (d.card is ShelfCard.Content) emptyList() else listOf(SheetAction.SAVE)
+        return listOf(
+            open + save,
+            listOf(SheetAction.SEEN, SheetAction.DISMISS, SheetAction.CLOSE),
+        )
+    }
+
+    fun markOf(t: DetailTarget): MarkKind? = t.e?.let { marks[it.ref()]?.kind }
+
     private fun activateSheet() {
         val cur = detail ?: return
-        closeDetail()
-        if (cur.button == 0) activateCard(cur.card)
+        when (cur.button) {
+            SheetAction.OPEN -> {
+                closeDetail()
+                activateCard(cur.card)
+            }
+            SheetAction.CLOSE -> closeDetail()
+            // The sheet stays: the same button takes the mark back.
+            SheetAction.SAVE -> toggleMark(cur, MarkKind.SAVED)
+            SheetAction.SEEN -> toggleMark(cur, MarkKind.SEEN)
+            SheetAction.DISMISS -> toggleMark(cur, MarkKind.DISMISSED)
+        }
+    }
+
+    private fun toggleMark(d: DetailState, kind: MarkKind) {
+        val e = d.target.e ?: return
+        val mark = Mark(e.title, kind, System.currentTimeMillis(), available = appFor(e) != null)
+        keepingCard {
+            if (kind == MarkKind.SAVED) savedTitles = savedTitles + (e.ref() to e)
+            changeMarks(MarkBook.toggle(marks, e.ref(), mark))
+        }
+        browseIndex = browseIndex.coerceIn(0, browseRows.size - 1)
     }
 
     private fun closeDetail() {
@@ -1455,19 +1749,23 @@ class HomeState(
         detail = null
     }
 
-    /**
-     * Long OK on a Continue Watching or recommendation card: the sheet, filled in as TMDB answers.
-     */
+    private fun targetOf(e: Enrichment, app: AppEntry?) =
+        DetailTarget(
+            title = e.title,
+            art = e.backdrop?.let { ImageSrc.Uri(Tmdb.cardUrl(it)) },
+            logo = e.logo?.let { ImageSrc.Uri(Tmdb.logoUrl(it)) },
+            app = app,
+            e = e,
+            progressLine = null,
+        )
+
+    /** Long OK on a Continue Watching or recommendation card. */
     private fun openDetail() {
-        val apps = allApps.associateBy { it.pkg }
-        val target: DetailTarget
-        val item: WatchNextItem?
-        val card = shelfCards.getOrNull(focus.shelfIndex)
-        when (card) {
+        when (val card = shelfCards.getOrNull(focus.shelfIndex)) {
             is ShelfCard.Content -> {
-                item = card.item
+                val apps = allApps.associateBy { it.pkg }
                 val e = looked(card.item)?.e
-                target =
+                val target =
                     DetailTarget(
                         title = e?.title ?: card.item.title,
                         art =
@@ -1478,24 +1776,26 @@ class HomeState(
                         e = e,
                         progressLine = card.item.progressLine,
                     )
+                showDetail(target, card, card.item)
             }
             is ShelfCard.Recommended -> {
-                item = null
-                val e = card.rec.e
-                target =
-                    DetailTarget(
-                        title = e.title,
-                        art = e.backdrop?.let { ImageSrc.Uri(Tmdb.cardUrl(it)) },
-                        logo = e.logo?.let { ImageSrc.Uri(Tmdb.logoUrl(it)) },
-                        app = card.rec.app,
-                        e = e,
-                        progressLine = null,
-                    )
+                changeMarks(MarkBook.read(marks, card.rec.e.ref()))
+                showDetail(targetOf(card.rec.e, card.rec.app), card, item = null)
             }
-            else -> return
+            else -> Unit
         }
+    }
+
+    /** Opens the sheet on [target], filled in as TMDB answers. */
+    private fun showDetail(target: DetailTarget, card: ShelfCard?, item: WatchNextItem?) {
         detailJob?.cancel()
-        detail = DetailState(target, DetailLoad.Loading, card)
+        detail =
+            DetailState(
+                target,
+                DetailLoad.Loading,
+                card,
+                button = if (card != null) SheetAction.OPEN else SheetAction.SAVE,
+            )
         detailJob = scope.launch {
             // A Continue Watching item not looked up yet is looked up now (cached: instant).
             var e = target.e
@@ -1581,6 +1881,12 @@ class HomeState(
             detail != null -> closeDetail()
             panelOpen -> panelOpen = false
             screen == Screen.SETTINGS -> screen = Screen.HOME
+            screen == Screen.BROWSE && search != null -> {
+                searchJob?.cancel()
+                search = null
+                browseIndex = 0
+            }
+            screen == Screen.BROWSE -> screen = Screen.HOME
             focus.zone == Zone.PILL -> focus = focus.copy(zone = Zone.GRID)
             editing -> cancelEdit()
             focus.zone == Zone.SHELF -> focus = focus.copy(zone = Zone.GRID)
@@ -1595,5 +1901,9 @@ class HomeState(
         const val STALE_MS = 60_000L
         const val LOOKUP_TIMEOUT_MS = 4_000L
         const val FOR_YOU_SEEDS = 6
+
+        /** Recommendations whose pictures are prepared ahead (hero and card, about 200 KB each). */
+        const val PREPARED_ART = 60
+        const val QUIET_MS = 10_000L
     }
 }

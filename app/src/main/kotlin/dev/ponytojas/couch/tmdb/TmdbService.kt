@@ -112,9 +112,14 @@ class TmdbService(
     /**
      * [day]'s share of the most popular titles of Spain on the provider ids (movies and series
      * merged), with their details; the list is cached with the TTL. Titles whose details are out of
-     * reach are replaced by others already on disk. Empty without key, ids or network.
+     * reach are replaced by others already on disk; [skip] ones never show. Empty without key, ids
+     * or network.
      */
-    fun providerTop(ids: List<Int>, day: Long): List<Enrichment> {
+    fun providerTop(
+        ids: List<Int>,
+        day: Long,
+        skip: (MediaType, Int) -> Boolean = { _, _ -> false },
+    ): List<Enrichment> {
         val k = key()?.takeIf { it.isNotBlank() } ?: return emptyList()
         if (ids.isEmpty()) return emptyList()
         val tKey = "pool:" + ids.joinToString(",")
@@ -138,7 +143,7 @@ class TmdbService(
                     }
                 }
         val count = Tmdb.PROVIDER_TOP_COUNT
-        val mix = DailyMix.order(found, day, count)
+        val mix = DailyMix.order(found, day, count).filterNot { (type, id) -> skip(type, id) }
         val today = mix.take(count).parallelMapNotNull { (type, id) -> details(type, id, k) }
         if (today.size >= count) return today
         val spare =
@@ -270,15 +275,36 @@ class TmdbService(
         return cache.read(qKey)
     }
 
+    /** One title, its providers no older than the lists'; null when never seen and out of reach. */
+    fun title(type: MediaType, id: Int): Enrichment? {
+        val k = key()?.takeIf { it.isNotBlank() } ?: return null
+        return details(type, id, k, TmdbCache.TTL_MS)
+    }
+
+    /** Films and series called [text], best match first; null when TMDB is out of reach. */
+    fun search(text: String): List<Enrichment>? {
+        val k = key()?.takeIf { it.isNotBlank() } ?: return null
+        val body = fetch(Tmdb.searchAllPath(text), k) ?: return null
+        return Tmdb.parseSimilar(MediaType.MOVIE, body).take(SEARCH_COUNT).parallelMapNotNull {
+            (type, id) ->
+            details(type, id, k)
+        }
+    }
+
     /** The details on disk, however old; never the network. */
     private fun storedDetails(type: MediaType, id: Int): Enrichment? =
         cache.read(detailsKey(type, id))?.let { Enrichment.fromMap(it.value.obj()) }
 
     private fun detailsKey(type: MediaType, id: Int) = "d2:${type.path}:$id"
 
-    private fun details(type: MediaType, id: Int, k: String): Enrichment? {
+    private fun details(
+        type: MediaType,
+        id: Int,
+        k: String,
+        ttl: Long = TmdbCache.DETAILS_TTL_MS,
+    ): Enrichment? {
         val dKey = detailsKey(type, id)
-        cache.fresh(dKey, TmdbCache.DETAILS_TTL_MS)?.let {
+        cache.fresh(dKey, ttl)?.let {
             return Enrichment.fromMap(it.value.obj())
         }
         val body = fetch(Tmdb.detailsPath(type, id), k)
@@ -341,6 +367,7 @@ class TmdbService(
         /** A few more than are shown: some have no match. */
         const val PUBLISHED_COUNT = 10
         const val FOR_YOU_POOL = 30
+        const val SEARCH_COUNT = 10
 
         /** Shared by every service: TMDB calls never run more than [PARALLEL_CALLS] at once. */
         val workers: java.util.concurrent.ExecutorService =

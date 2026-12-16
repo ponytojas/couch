@@ -190,9 +190,9 @@ private fun Avatar(bmp: ImageBitmap?, size: Float) {
 }
 
 /**
- * The small glass panel under the pill: the TV's settings first, couch's second, then the
- * "Entradas" section with the TV's inputs. Same glass as the pill; the selected entry carries the
- * small accent mark.
+ * The small glass panel under the pill: the TV's settings first, couch's second, "Mi lista y
+ * buscar", then the "Entradas" section with the TV's inputs. Same glass as the pill; the selected
+ * entry carries the small accent mark.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -229,6 +229,8 @@ private fun PillPanel(state: HomeState, hero: Hero) {
                             SettingsItem(stringResource(R.string.pill_tv_settings), selected)
                         PanelEntry.CouchSettings ->
                             SettingsItem(stringResource(R.string.pill_couch_settings), selected)
+                        PanelEntry.Library ->
+                            SettingsItem(stringResource(R.string.browse_title), selected)
                         is PanelEntry.Input -> {
                             if (i == FIRST_INPUT) {
                                 Spacer(Modifier.height(s.dp(Tokens.Space.s3)))
@@ -275,14 +277,14 @@ private fun PillPanel(state: HomeState, hero: Hero) {
     }
 }
 
-/** The two settings come first; the inputs start at this entry. */
 /**
  * Share of the height available under the pill: it ends above the first content row (which starts
  * at about two thirds of the screen).
  */
 private const val PANEL_MAX_HEIGHT = 0.55f
 
-private const val FIRST_INPUT = 2
+/** The two settings and "Mi lista y buscar" come first; the inputs start at this entry. */
+private const val FIRST_INPUT = 3
 
 /** Panel width in tile-card widths (room for "Juego · HDMI 2" and "En espera"). */
 private const val PANEL_WIDTH = 1.5f

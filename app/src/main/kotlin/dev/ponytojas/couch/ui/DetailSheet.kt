@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import dev.ponytojas.couch.R
+import dev.ponytojas.couch.data.MarkKind
 import dev.ponytojas.couch.gen.Tokens
 import dev.ponytojas.couch.img.rememberImage
 import dev.ponytojas.couch.tmdb.KeyState
@@ -69,6 +70,14 @@ internal fun DetailSheet(state: HomeState, d: DetailState) {
                     Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
                     CText(it, Tokens.Type.sm, Tokens.Palette.textMuted)
                 }
+                if (d.card == null) {
+                    Spacer(Modifier.height(s.dp(Tokens.Space.s2)))
+                    CText(
+                        stringResource(R.string.detail_nowhere),
+                        Tokens.Type.sm,
+                        Tokens.Palette.textMuted,
+                    )
+                }
                 Spacer(Modifier.height(s.dp(Tokens.Space.s6)))
                 when (d.load) {
                     DetailLoad.Loading -> Skeleton()
@@ -106,18 +115,38 @@ internal fun DetailSheet(state: HomeState, d: DetailState) {
                     }
                 }
                 Spacer(Modifier.height(s.dp(Tokens.Space.s8)))
-                Row(horizontalArrangement = Arrangement.spacedBy(s.dp(Tokens.Space.s4))) {
-                    SheetButton(
-                        t.app?.label?.let { stringResource(R.string.detail_open_in, it) }
-                            ?: stringResource(R.string.detail_open),
-                        d.button == 0,
-                    )
-                    SheetButton(stringResource(R.string.detail_close), d.button == 1)
+                state.sheetRows(d).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(s.dp(Tokens.Space.s4))) {
+                        row.forEach { SheetButton(label(it, t, state.markOf(t)), it == d.button) }
+                    }
                 }
             }
         }
     }
 }
+
+/** What pressing the button does now: a mark already set offers to take it back. */
+@Composable
+private fun label(action: SheetAction, t: DetailTarget, mark: MarkKind?): String =
+    when (action) {
+        SheetAction.OPEN ->
+            t.app?.label?.let { stringResource(R.string.detail_open_in, it) }
+                ?: stringResource(R.string.detail_open)
+        SheetAction.SAVE ->
+            stringResource(
+                if (mark == MarkKind.SAVED) R.string.detail_saved else R.string.detail_save
+            )
+        SheetAction.SEEN ->
+            stringResource(
+                if (mark == MarkKind.SEEN) R.string.detail_seen else R.string.detail_mark_seen
+            )
+        SheetAction.DISMISS ->
+            stringResource(
+                if (mark == MarkKind.DISMISSED) R.string.detail_dismissed
+                else R.string.detail_dismiss
+            )
+        SheetAction.CLOSE -> stringResource(R.string.detail_close)
+    }
 
 /** The card's picture at 16:9, decoded at its own size. */
 @Composable
@@ -186,14 +215,7 @@ private fun SheetButton(label: String, selected: Boolean) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Selected state: the small accent mark, as in the settings lists.
-        Box(
-            Modifier.size(s.dp(Tokens.Space.s3))
-                .background(
-                    if (selected) Tokens.Palette.accent
-                    else Tokens.Palette.surface.copy(alpha = 0f),
-                    RoundedCornerShape(s.dp(Tokens.Radius.full)),
-                )
-        )
+        AccentMark(selected)
         Spacer(Modifier.width(s.dp(Tokens.Space.s4)))
         CText(
             label,
