@@ -5,10 +5,10 @@
 #   scripts/install.sh [apk]   default: app/build/outputs/apk/release/app-release.apk
 # A successfully installed APK is also copied to releases/ (gitignored, newest 5 kept, named by date and commit)
 # so scripts/rollback.sh can put a previous build back.
-# TV_HOST overrides the TV address (default 192.168.4.30:5555).
+# TV_HOST overrides the TV address (default 192.168.4.23:5555).
 set -euo pipefail
 
-TV="${TV_HOST:-192.168.4.30:5555}"
+TV="${TV_HOST:-192.168.4.23:5555}"
 APK="${1:-app/build/outputs/apk/release/app-release.apk}"
 
 tv() { adb -s "$TV" shell "$@" </dev/null; }

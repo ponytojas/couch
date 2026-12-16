@@ -7,7 +7,7 @@
 # Everything goes through scripts/install.sh, so HOME stays couch. TV_HOST overrides the TV address.
 set -euo pipefail
 
-TV="${TV_HOST:-192.168.4.30:5555}"
+TV="${TV_HOST:-192.168.4.23:5555}"
 root=$(cd "$(dirname "$0")/.." && pwd)
 
 saved() { ls -1t "$root"/releases/*.apk 2>/dev/null || true; }

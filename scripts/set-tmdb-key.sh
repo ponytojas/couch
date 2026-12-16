@@ -3,10 +3,10 @@
 # stdin (never argv, so it is not in the process list or shell history) to couch's write-only provider (protected
 # by android.permission.DUMP, held only by the adb shell) and ends up in the app's private, non-backed-up files.
 #   scripts/set-tmdb-key.sh
-# TV_HOST overrides the TV address (default 192.168.4.30:5555).
+# TV_HOST overrides the TV address (default 192.168.4.23:5555).
 set -euo pipefail
 
-TV="${TV_HOST:-192.168.4.30:5555}"
+TV="${TV_HOST:-192.168.4.23:5555}"
 read -rs -p "TMDB key (hidden): " KEY
 echo
 [ -n "$KEY" ] || { echo "empty key, nothing sent" >&2; exit 1; }

@@ -465,6 +465,26 @@ Review of the whole app plus TV measurements, then fixes (commit e14c8b7):
   rebuilt under the new keys); cold start 304-332 ms (before 420-608 ms); PSS before 42 MB. `spotlessApply check test
   assembleRelease` pass; HOME unchanged. Pre-review build kept in `releases/couch-20261212-204656-70af9f4.apk`.
 
+## Round 18 (2026-12-16): recommendations that always looked the same
+
+User report: trending and recommended titles never change. Two causes, both fixed:
+
+- **Failed refreshes counted as good.** Out of reach, `TmdbService` serves the expired cache; `loadTmdb` only retried when
+  the lists were *empty*, so old lists blocked the next try for 12 h. Happens when the TV wakes before its Wi-Fi. After a
+  cold boot the clock also reads 8 April until it syncs (seen in logcat 2026-12-16). Now `TmdbService.unreachable` counts
+  unanswered calls and `core/RefreshPolicy` (monotonic clock, tested) retries after 5 s, 15 s, 60 s, then every 10 min, and
+  checks again every 30 min while couch is on top (before: only on resume).
+- **The source hardly moves.** Weekly trending and a fixed top 8 by popularity. Now daily trending, and 24 titles kept per
+  provider, of which `core/DailyMix` shows a different 8 each day (no repeat for 3 days with a full list). Providers take
+  turns in the row instead of 8 in a row from the same app.
+- Details (art, logo, providers) are cached 3 days instead of 12 h: most of the calls were for data that had not changed.
+- `adb logcat -s couch.tmdb` prints one line per load (complete or not, titles per provider; no key, no URL).
+- TV: load complete, 7 providers x 8 titles. Navigation, same key sequence: before 486 frames, 0 janky, p99 11 ms; after
+  16 of 498 janky on the first pass (new art), then 1 / 0 / 1 of ~500, p99 11 ms. Cold start 332-348 ms (before 325-359).
+- Not verified on the TV: the retry with Wi-Fi really down (adb runs over it; covered by JVM tests), and the change of titles
+  from one day to the next (JVM tests).
+- The TV's address is now 192.168.4.23 (scripts, README, CLAUDE.md).
+
 ## Probes (read-only)
 
 - `wm size` 1920x1080 (physical); `wm density` physical 320, override 290 (effective 290 dpi, so 1 dp = 1.8125 px,

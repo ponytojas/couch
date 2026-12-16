@@ -21,7 +21,7 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home` (JDK 1
 - `./gradlew spotlessApply` format.
 - `scripts/install.sh [apk]` installs on the TV and keeps the current HOME (installing a HOME-capable APK
   resets the TV's preferred HOME). Use it instead of a bare `adb install`.
-- TV: `adb -s 192.168.4.30:5555 ...` (always pass `-s`; redirect stdin from /dev/null in shell loops).
+- TV: `adb -s 192.168.4.23:5555 ...` (always pass `-s`; redirect stdin from /dev/null in shell loops).
 
 ## Signing
 

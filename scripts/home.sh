@@ -2,10 +2,10 @@
 # Show or set the TV's HOME app over adb. couch is HOME since 2026-12-12 (AT4K uninstalled).
 #   scripts/home.sh show    print the activity HOME resolves to
 #   scripts/home.sh couch   make couch the HOME app
-# TV_HOST overrides the TV address (default 192.168.4.30:5555).
+# TV_HOST overrides the TV address (default 192.168.4.23:5555).
 set -euo pipefail
 
-TV="${TV_HOST:-192.168.4.30:5555}"
+TV="${TV_HOST:-192.168.4.23:5555}"
 COUCH="dev.ponytojas.couch/.HomeActivity"
 
 tv() { adb -s "$TV" shell "$@" </dev/null; }

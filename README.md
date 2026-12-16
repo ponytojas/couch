@@ -6,7 +6,7 @@ Built for one device, a Sony BRAVIA (Android TV 10, API 29, 32-bit ARM, 1920x108
 
 ## Requirements
 
-- JDK 17 (not 24), Android command-line tools, `adb` connected to the TV (`192.168.4.30:5555`, override with `TV_HOST`).
+- JDK 17 (not 24), Android command-line tools, `adb` connected to the TV (`192.168.4.23:5555`, override with `TV_HOST`).
 - `export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools`
   `JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home`
 - The `tvos-glass` style tokens (`~/.claude/skills/design-styles/styles/tvos-glass/tokens.json`, or a project override in

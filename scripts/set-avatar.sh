@@ -4,10 +4,10 @@
 # couch's write-only provider (protected by android.permission.DUMP, which only the adb shell holds), which stores
 # it in the app's private files. couch crops it to a circle when it draws it.
 #   scripts/set-avatar.sh [png]   default: ~/Downloads/memoji.png
-# TV_HOST overrides the TV address (default 192.168.4.30:5555).
+# TV_HOST overrides the TV address (default 192.168.4.23:5555).
 set -euo pipefail
 
-TV="${TV_HOST:-192.168.4.30:5555}"
+TV="${TV_HOST:-192.168.4.23:5555}"
 SRC="${1:-$HOME/Downloads/memoji.png}"
 [ -f "$SRC" ] || { echo "no such file: $SRC" >&2; exit 1; }
 
