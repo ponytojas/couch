@@ -26,7 +26,7 @@
     <string name="panel_show_app">Mostrar %1$s</string>
     <string name="panel_back">Atrás cierra este panel.</string>
     <string name="rec_available">Disponible en %1$s</string>
-    <string name="rec_because">Porque ves %1$s · Disponible en %2$s</string>
+    <string name="rec_because">Porque ves %1$s · En %2$s</string>
     <string name="new_episode">Nuevo episodio: %1$s</string>
     <string name="pill_tv_settings">Ajustes de la TV</string>
     <string name="pill_couch_settings">Ajustes de couch</string>

@@ -84,7 +84,7 @@ class TmdbService(
     fun enrich(q: TmdbQuery): Enrichment? {
         val k = key()?.takeIf { it.isNotBlank() } ?: return null
         val qKey = "q:${q.type.path}|${Tmdb.normalize(q.title)}|${q.year}"
-        val hit = cache.fresh(qKey) ?: lookup(qKey, q, k) ?: return null
+        val hit = cache.fresh(qKey, TmdbCache.DETAILS_TTL_MS) ?: lookup(qKey, q, k) ?: return null
         val id = hit.value.obj()?.get("id").int() ?: return null // a cached miss
         return details(q.type, id, k)
     }
@@ -175,6 +175,28 @@ class TmdbService(
         }
         return DailyMix.order(found, day, FOR_YOU_COUNT).take(FOR_YOU_COUNT)
     }
+
+    /**
+     * [day]'s share of the titles an app publishes itself ([links]), looked up on TMDB, each with
+     * its link. Those TMDB does not know, or does not place in this app ([playable]), are left out:
+     * the link would open something other than the picture shows.
+     */
+    fun published(
+        links: List<TitleLink>,
+        day: Long,
+        playable: (Enrichment) -> Boolean,
+    ): List<Pair<Enrichment, TitleLink>> =
+        DailyMix.order(links, day, PUBLISHED_COUNT)
+            .take(PUBLISHED_COUNT)
+            .parallelMapNotNull { l ->
+                val types = l.type?.let { listOf(it) } ?: MediaType.entries
+                types.firstNotNullOfOrNull { t ->
+                    enrich(TmdbQuery(l.name, l.year, t))
+                        ?.takeIf { it.backdrop != null && playable(it) }
+                        ?.let { it to l }
+                }
+            }
+            .distinctBy { it.first.type to it.first.id }
 
     private fun similar(type: MediaType, id: Int, k: String): List<Pair<MediaType, Int>> {
         val sKey = "similar:${type.path}:$id"
@@ -315,6 +337,9 @@ class TmdbService(
     private companion object {
         const val PARALLEL_CALLS = 4
         const val FOR_YOU_COUNT = 8
+
+        /** A few more than are shown: some have no match. */
+        const val PUBLISHED_COUNT = 10
         const val FOR_YOU_POOL = 30
 
         /** Shared by every service: TMDB calls never run more than [PARALLEL_CALLS] at once. */

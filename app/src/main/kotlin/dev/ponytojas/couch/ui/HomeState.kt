@@ -54,8 +54,10 @@ import dev.ponytojas.couch.img.ImageSrc
 import dev.ponytojas.couch.launch.Launcher
 import dev.ponytojas.couch.tmdb.Enrichment
 import dev.ponytojas.couch.tmdb.KeyState
+import dev.ponytojas.couch.tmdb.MediaType
 import dev.ponytojas.couch.tmdb.ProviderMap
 import dev.ponytojas.couch.tmdb.TitleDetails
+import dev.ponytojas.couch.tmdb.TitleLink
 import dev.ponytojas.couch.tmdb.TitleLinks
 import dev.ponytojas.couch.tmdb.Tmdb
 import dev.ponytojas.couch.tmdb.TmdbService
@@ -145,6 +147,8 @@ sealed interface SettingsRow {
     /** One TV input: OK renames it, MENU hides or shows it in the pill panel. */
     data class Input(val input: TvInput) : SettingsRow
 }
+
+private data class LinkKey(val pkg: String, val type: MediaType, val id: Int)
 
 /** One item of a dock app's rest-hero rotation. */
 private sealed interface RotItem {
@@ -341,6 +345,9 @@ class HomeState(
 
     /** Links into the apps for the titles they publish themselves; read when a card is opened. */
     private var titleLinks = TitleLinks(emptyList())
+
+    /** The same for titles that came from an app's own list, by app and TMDB id. */
+    private var knownLinks = emptyMap<LinkKey, TitleLink>()
 
     /** TMDB provider id to the packages that play it (runtime list over the fallback ids). */
     private var providerTable by mutableStateOf(ProviderMap.FALLBACK)
@@ -1017,7 +1024,21 @@ class HomeState(
         val providerApps = visibleApps.map { it.pkg }.filter { ProviderMap.isProviderApp(it) }
         // Every provider's top list and the trending list at once (each fetches its details in
         // parallel too): on a cold cache this used to be dozens of calls in a row.
+        loadTitleLinks()
+        val links = titleLinks
         coroutineScope {
+            val own = providerApps.map { pkg ->
+                async(Dispatchers.IO) {
+                    pkg to
+                        try {
+                            tmdb.published(links.of(pkg), day) {
+                                ProviderMap.plays(it.providers, pkg, table)
+                            }
+                        } catch (_: Throwable) {
+                            emptyList()
+                        }
+                }
+            }
             val tops = providerApps.map { pkg ->
                 async(Dispatchers.IO) {
                     pkg to
@@ -1036,7 +1057,25 @@ class HomeState(
                         emptyList()
                     }
                 }
-            val newTops = tops.awaitAll().toMap().filterValues { it.isNotEmpty() }
+            // What the app offers itself (and can open directly) takes turns with what is popular.
+            val published = own.awaitAll().toMap()
+            val newTops =
+                tops
+                    .awaitAll()
+                    .associate { (pkg, popular) ->
+                        val offered = published[pkg].orEmpty().map { it.first }
+                        pkg to
+                            DailyMix.interleave(listOf(offered, popular))
+                                .distinctBy { it.type to it.id }
+                                .take(Tmdb.PROVIDER_TOP_COUNT)
+                    }
+                    .filterValues { it.isNotEmpty() }
+            knownLinks =
+                published
+                    .flatMap { (pkg, l) ->
+                        l.map { (e, link) -> LinkKey(pkg, e.type, e.id) to link }
+                    }
+                    .toMap()
             val newTrending = trend.await()
             keepingCard {
                 providerTops = newTops
@@ -1044,7 +1083,6 @@ class HomeState(
             }
         }
         loadForYou()
-        loadTitleLinks()
         // Out of reach (often: the TV woke up before its Wi-Fi) means what is shown is old, even
         // though the lists are not empty: try again soon.
         val complete = st != KeyState.OFFLINE && tmdb.unreachable == missesBefore
@@ -1053,7 +1091,7 @@ class HomeState(
             "couch.tmdb",
             "lists loaded: complete=$complete trending=${trending.size} " +
                 "providers=${providerTops.mapValues { it.value.size }} forYou=${forYou.size} " +
-                "links=${titleLinks.size} linked=${linkedCounts()}",
+                "linked=${linkedCounts()}",
         )
     }
 
@@ -1072,11 +1110,16 @@ class HomeState(
             }
     }
 
+    /** The link that opens [rec]'s title in its app, when the app publishes one. */
+    private fun linkOf(rec: Recommendation): TitleLink? =
+        knownLinks[LinkKey(rec.app.pkg, rec.e.type, rec.e.id)]
+            ?: titleLinks.find(rec.app.pkg, rec.e)
+
     /** For the log: per app, how many recommendations open their title and how many there are. */
     private fun linkedCounts() =
         recommendations
             .groupBy { it.app.pkg }
-            .mapValues { (pkg, l) -> "${l.count { titleLinks.find(pkg, it.e) != null }}/${l.size}" }
+            .mapValues { (_, l) -> "${l.count { linkOf(it) != null }}/${l.size}" }
 
     /** Watch Next changed. While another app is on top (playback) only noted, read on resume. */
     fun scheduleReload() {
@@ -1337,7 +1380,7 @@ class HomeState(
             is ShelfCard.Content -> launcher.openContent(card.item, allApps.associateBy { it.pkg })
             is ShelfCard.Recommended -> {
                 // The title itself when its app publishes a link to it, else the app.
-                val link = titleLinks.find(card.rec.app.pkg, card.rec.e)
+                val link = linkOf(card.rec)
                 if (link == null) launcher.openApp(card.rec.app)
                 else launcher.openLink(link.pkg, link.link, allApps.associateBy { it.pkg })
             }

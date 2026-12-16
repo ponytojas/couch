@@ -395,7 +395,7 @@ class TmdbServiceTest {
         val http = Fake(mutableMapOf(search to HttpResponse(200, """{"results":[]}""")))
         val s = service(http, "abc") { now }
         s.enrich(q)
-        now += TmdbCache.TTL_MS
+        now += TmdbCache.DETAILS_TTL_MS
         s.enrich(q)
         assertEquals(2, http.calls.size)
     }
@@ -533,6 +533,33 @@ class TmdbServiceTest {
         http.offline = true
         val next = s.providerTop(listOf(350), day = 21).map { it.id }
         assertTrue(next.isNotEmpty() && next.all { it in stored })
+    }
+
+    @Test
+    fun publishedTitlesKeepTheirLinkAndMustPlayInTheApp() {
+        val film = TmdbQuery("Dune", null, MediaType.MOVIE)
+        val none = HttpResponse(200, """{"results":[]}""")
+        val hit = HttpResponse(200, """{"results":[{"id":7,"name":"The Studio"}]}""")
+        val http =
+            Fake(
+                mutableMapOf(
+                    Tmdb.searchPath(film) to none,
+                    Tmdb.searchPath(film.copy(type = MediaType.TV)) to none,
+                    Tmdb.searchPath(TmdbQuery("The Studio", null, MediaType.TV)) to hit,
+                    details to HttpResponse(200, detailsBody),
+                )
+            )
+        val links =
+            listOf(
+                TitleLink("a", "Dune", "x", null, null),
+                TitleLink("a", "The Studio - Temporada 1", "y", null, null),
+            )
+        val s = service(http, "abc")
+        assertEquals(
+            listOf(7 to "y"),
+            s.published(links, 0) { true }.map { it.first.id to it.second.link },
+        )
+        assertTrue(s.published(links, 0) { false }.isEmpty())
     }
 
     @Test

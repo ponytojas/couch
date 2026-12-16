@@ -4,12 +4,20 @@ package dev.ponytojas.couch.tmdb
 class TitleLink(
     /** The app that published it (its links may have to run in another one, see LaunchPolicy). */
     val pkg: String,
-    val title: String,
+    title: String,
     val link: String,
     /** Null when the app does not say. */
-    val type: MediaType?,
+    type: MediaType?,
     val year: Int?,
-)
+) {
+    /** "Los Serrano - Temporada 1" is the series "Los Serrano". */
+    val name = title.replace(SEASON, "").trim()
+    val type = if (name != title.trim()) MediaType.TV else type
+
+    private companion object {
+        val SEASON = Regex("\\s+-\\s+Temporada \\d+\\s*$", RegexOption.IGNORE_CASE)
+    }
+}
 
 /**
  * Finds the link that opens a TMDB title in its app. Only the same title (normalised, Spanish or
@@ -19,10 +27,13 @@ class TitleLink(
 class TitleLinks(links: List<TitleLink>, target: (String) -> String = { it }) {
     private val byTitle =
         links
-            .filter { it.link.isNotBlank() && it.title.isNotBlank() }
-            .groupBy { target(it.pkg) to Tmdb.normalize(it.title) }
+            .filter { it.link.isNotBlank() && it.name.isNotBlank() }
+            .groupBy { target(it.pkg) to Tmdb.normalize(it.name) }
 
-    val size = links.size
+    private val byApp = byTitle.entries.groupBy({ it.key.first }, { it.value.first() })
+
+    /** The different titles [pkg] offers, as published. */
+    fun of(pkg: String): List<TitleLink> = byApp[pkg].orEmpty()
 
     fun find(pkg: String, e: Enrichment): TitleLink? =
         listOfNotNull(e.title, e.original)
