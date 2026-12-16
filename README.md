@@ -47,6 +47,11 @@ Check HOME afterwards: `scripts/home.sh show` (must print `dev.ponytojas.couch/.
 - After 2 minutes without a key (1 / 2 / 5 min / off in "Ajustes de couch") the chrome fades out and only the art stays;
   any key wakes it and does nothing else.
 
+## Backup
+
+`scripts/backup.sh` saves what only lives on the TV (my list, seen and dismissed titles, dock order, hidden and muted apps,
+input names) to `backups/` (gitignored); `scripts/restore.sh <file>` puts it back. The TMDB key and the avatar are not in it.
+
 ## Secrets and personal data
 
 Nothing personal is in the repo. Both go to couch's private app files through a write-only provider that only the adb

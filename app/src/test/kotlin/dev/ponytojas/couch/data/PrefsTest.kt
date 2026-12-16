@@ -28,7 +28,9 @@ private class MemPrefs(val map: MutableMap<String, Any> = HashMap()) : SharedPre
                 pending[key] = value ?: ""
             }
 
-            override fun putStringSet(key: String, values: MutableSet<String>?) = this
+            override fun putStringSet(key: String, values: MutableSet<String>?) = apply {
+                pending[key] = values.orEmpty().toSet()
+            }
 
             override fun putLong(key: String, value: Long) = this
 
@@ -45,7 +47,9 @@ private class MemPrefs(val map: MutableMap<String, Any> = HashMap()) : SharedPre
 
     override fun getString(key: String, defValue: String?) = map[key] as? String ?: defValue
 
-    override fun getStringSet(key: String, defValues: MutableSet<String>?) = defValues
+    @Suppress("UNCHECKED_CAST")
+    override fun getStringSet(key: String, defValues: MutableSet<String>?) =
+        (map[key] as? Set<String>)?.toMutableSet() ?: defValues
 
     override fun getLong(key: String, defValue: Long) = defValue
 
@@ -106,5 +110,34 @@ class PrefsTest {
         assertEquals(true, back["x"]?.hidden)
         Prefs(store).inputOverrides = emptyMap()
         assertEquals(emptyMap<String, InputOverride>(), Prefs(store).inputOverrides)
+    }
+
+    @Test
+    fun backupBringsBackTheUsersChoicesAndNothingElse() {
+        val store = MemPrefs()
+        with(Prefs(store)) {
+            order = listOf("b", "a")
+            hidden = setOf("x", "y")
+            mutedApps = setOf("com.netflix.ninja")
+            inputOverrides = mapOf("a/.B/HW3" to InputOverride("Sal\\ón\n=1", false))
+            idleMinutes = 5
+            crashCount = 3
+        }
+        val fresh = MemPrefs()
+        Prefs(fresh).restore(BackupText.decode(BackupText.encode(Prefs(store).export())))
+        val back = Prefs(fresh)
+        assertEquals(listOf("b", "a"), back.order)
+        assertEquals(setOf("x", "y"), back.hidden)
+        assertEquals(setOf("com.netflix.ninja"), back.mutedApps)
+        assertEquals(Prefs(store).inputOverrides, back.inputOverrides)
+        assertEquals(5, back.idleMinutes)
+        assertEquals(0, back.crashCount)
+    }
+
+    @Test
+    fun aDamagedBackupIsSkippedNotFatal() {
+        val fresh = MemPrefs()
+        Prefs(fresh).restore(BackupText.decode("idle_minutes=many\nearly_crashes=9\nrubbish\n="))
+        assertEquals(emptyMap<String, Any>(), fresh.map)
     }
 }

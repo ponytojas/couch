@@ -40,5 +40,11 @@
             android:authorities="dev.ponytojas.couch.secrets"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+        <!-- The user's settings as text, for scripts/backup.sh and restore.sh (adb shell only). -->
+        <provider
+            android:name=".data.BackupProvider"
+            android:authorities="dev.ponytojas.couch.backup"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
     </application>
 </manifest>

@@ -13,3 +13,4 @@ shots/
 *.iml
 .DS_Store
 releases/
+backups/

@@ -70,6 +70,25 @@ class Prefs(private val sp: SharedPreferences) {
         return merged
     }
 
+    /** What the user chose, as text: the part worth a backup (no caches, no crash counter). */
+    fun export(): Map<String, String> = buildMap {
+        for (k in TEXTS) sp.getString(k, null)?.let { put(k, it) }
+        for (k in SETS) sp.getStringSet(k, null)?.let { put(k, it.sorted().joinToString("\n")) }
+        for (k in NUMBERS) if (sp.contains(k)) put(k, sp.getInt(k, 0).toString())
+    }
+
+    /** Puts an [export] back; unknown keys and unreadable numbers are skipped. */
+    fun restore(values: Map<String, String>) =
+        sp.edit(commit = true) {
+            for ((k, v) in values) {
+                when (k) {
+                    in TEXTS -> putString(k, v)
+                    in SETS -> putStringSet(k, v.split('\n').filter { it.isNotEmpty() }.toSet())
+                    in NUMBERS -> v.toIntOrNull()?.let { putInt(k, it) }
+                }
+            }
+        }
+
     private companion object {
         const val KEY_ORDER = "order"
         const val KEY_HIDDEN = "hidden"
@@ -81,5 +100,9 @@ class Prefs(private val sp: SharedPreferences) {
         const val KEY_ROTATION = "hero_rotation_seconds"
         const val KEY_CRASHES = "early_crashes"
         const val KEY_APPS = "apps"
+
+        val TEXTS = setOf(KEY_ORDER, KEY_MARKS, KEY_INPUTS)
+        val SETS = setOf(KEY_HIDDEN, KEY_MUTED)
+        val NUMBERS = setOf(KEY_IDLE, KEY_ROTATION)
     }
 }
