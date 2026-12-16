@@ -30,10 +30,10 @@ class TmdbCache(
         return Stored(at.toLong(), o["v"])
     }
 
-    fun isFresh(s: Stored) = clock() - s.savedAt in 0 until ttlMs
+    fun isFresh(s: Stored, ttl: Long = ttlMs) = clock() - s.savedAt in 0 until ttl
 
     /** The value when it is still fresh, else null. */
-    fun fresh(key: String): Stored? = read(key)?.takeIf { isFresh(it) }
+    fun fresh(key: String, ttl: Long = ttlMs): Stored? = read(key)?.takeIf { isFresh(it, ttl) }
 
     fun write(key: String, value: Any?) {
         try {
@@ -67,6 +67,11 @@ class TmdbCache(
 
     companion object {
         const val TTL_MS = 12L * 60 * 60 * 1000
+
+        /**
+         * One title's art, logo and providers: they hardly change, and they are most of the calls.
+         */
+        const val DETAILS_TTL_MS = 3L * 24 * 60 * 60 * 1000
 
         /** Entries older than this are not worth keeping even as an offline fallback. */
         const val KEEP_MS = 30L * 24 * 60 * 60 * 1000

@@ -3,6 +3,7 @@ package dev.ponytojas.couch.ui
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
@@ -16,6 +17,7 @@ import dev.ponytojas.couch.core.ArtPolicy
 import dev.ponytojas.couch.core.ConsoleCard
 import dev.ponytojas.couch.core.ConsoleWatch
 import dev.ponytojas.couch.core.ContinueWatching
+import dev.ponytojas.couch.core.DailyMix
 import dev.ponytojas.couch.core.Dir
 import dev.ponytojas.couch.core.DockOrder
 import dev.ponytojas.couch.core.FocusNav
@@ -31,6 +33,7 @@ import dev.ponytojas.couch.core.LaunchPolicy
 import dev.ponytojas.couch.core.OkAction
 import dev.ponytojas.couch.core.OkPress
 import dev.ponytojas.couch.core.OkRoute
+import dev.ponytojas.couch.core.RefreshPolicy
 import dev.ponytojas.couch.core.RotationMemory
 import dev.ponytojas.couch.core.RotationTimer
 import dev.ponytojas.couch.core.SystemInput
@@ -52,9 +55,9 @@ import dev.ponytojas.couch.tmdb.KeyState
 import dev.ponytojas.couch.tmdb.ProviderMap
 import dev.ponytojas.couch.tmdb.TitleDetails
 import dev.ponytojas.couch.tmdb.Tmdb
-import dev.ponytojas.couch.tmdb.TmdbCache
 import dev.ponytojas.couch.tmdb.TmdbService
 import dev.ponytojas.couch.tmdb.queryFor
+import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -353,8 +356,9 @@ class HomeState(
     /** Watch Next changed while another app was on top: reloaded on the next resume. */
     private var watchNextDirty = false
 
-    /** When TMDB's lists were last loaded (wall clock), 0 = never; see [reloadIfStale]. */
-    private var tmdbLoadedAt = 0L
+    /** When TMDB's lists are loaded again; [refreshJob] waits for it while couch is on top. */
+    private val refresh = RefreshPolicy()
+    private var refreshJob: Job? = null
     private var tmdbLoading = false
     private var tmdbAgain = false
     private var reloadJob: Job? = null
@@ -412,11 +416,13 @@ class HomeState(
             Recommendation(e, byPkg.getValue(pkg))
         }
         // Trending is worldwide and short, so a provider with little in it (Apple TV+) gets its
-        // own most popular titles in Spain too.
-        val fromProviders = providerTops.flatMap { (pkg, list) ->
-            val app = byPkg[pkg] ?: return@flatMap emptyList()
-            list.map { Recommendation(it, app) }
-        }
+        // own popular titles in Spain too, one app after another.
+        val fromProviders =
+            DailyMix.interleave(
+                providerTops.mapNotNull { (pkg, list) ->
+                    byPkg[pkg]?.let { app -> list.map { Recommendation(it, app) } }
+                }
+            )
         (fromTrending + fromProviders)
             .filter { it.e.backdrop != null && Tmdb.normalize(it.e.title) !in watching }
             .distinctBy { it.e.type to it.e.id }
@@ -597,6 +603,8 @@ class HomeState(
         idleGate.wake(SystemClock.elapsedRealtime())
         idle = false
         syncRotation()
+        if (on) refresh.resumed(SystemClock.elapsedRealtime())
+        scheduleRefresh()
     }
 
     /**
@@ -860,7 +868,7 @@ class HomeState(
 
     /**
      * Reads the key, checks it with TMDB (at most once per 12 h) and loads the trending row. Run
-     * again by [reloadIfStale] once the lists are older than the cache's time to live.
+     * again whenever [refresh] says so; a fresh disk cache makes that a few small file reads.
      */
     suspend fun reloadTmdb() {
         if (safeMode) return
@@ -877,6 +885,19 @@ class HomeState(
             } while (tmdbAgain)
         } finally {
             tmdbLoading = false
+            scheduleRefresh()
+        }
+    }
+
+    /** Waits for the next planned load of the TMDB lists, only while couch is on top. */
+    private fun scheduleRefresh() {
+        refreshJob?.cancel()
+        if (!resumed || tmdbLoading) return
+        val wait = refresh.dueIn(SystemClock.elapsedRealtime()) ?: return
+        refreshJob = scope.launch {
+            delay(wait)
+            // Its own job: leaving couch cancels the wait, never a load under way.
+            scope.launch { reloadTmdb() }
         }
     }
 
@@ -886,17 +907,18 @@ class HomeState(
             trending = emptyList()
             providerTops = emptyMap()
             enrichments = emptyMap()
-            tmdbLoadedAt = 0L
+            refresh.stop()
             return
         }
         // "Checking" only for a key not known to work yet: a refresh keeps the screen as it is.
         if (tmdbState == KeyState.NONE || tmdbState == KeyState.INVALID) tmdbState = null
+        val missesBefore = tmdb.unreachable
         val st = withContext(Dispatchers.IO) { tmdb.validateCached() }
         tmdbState = st
         if (st == KeyState.INVALID) {
             trending = emptyList()
             providerTops = emptyMap()
-            tmdbLoadedAt = 0L
+            refresh.stop()
             return
         }
         withContext(Dispatchers.IO) {
@@ -908,6 +930,7 @@ class HomeState(
             }
             .let { providerTable = ProviderMap.table(it) }
         val table = providerTable
+        val day = LocalDate.now().toEpochDay()
         val providerApps = visibleApps.map { it.pkg }.filter { ProviderMap.isProviderApp(it) }
         // Every provider's top list and the trending list at once (each fetches its details in
         // parallel too): on a cold cache this used to be dozens of calls in a row.
@@ -916,7 +939,7 @@ class HomeState(
                 async(Dispatchers.IO) {
                     pkg to
                         try {
-                            tmdb.providerTop(ProviderMap.idsOf(pkg, table))
+                            tmdb.providerTop(ProviderMap.idsOf(pkg, table), day)
                         } catch (_: Throwable) {
                             emptyList()
                         }
@@ -933,11 +956,15 @@ class HomeState(
             providerTops = tops.awaitAll().toMap().filterValues { it.isNotEmpty() }
             trending = trend.await()
         }
-        // Nothing came back (offline): try again after a short while instead of the full TTL.
-        val now = System.currentTimeMillis()
-        tmdbLoadedAt =
-            if (trending.isEmpty() && providerTops.isEmpty()) now - TmdbCache.TTL_MS + TMDB_RETRY_MS
-            else now
+        // Out of reach (often: the TV woke up before its Wi-Fi) means what is shown is old, even
+        // though the lists are not empty: try again soon.
+        val complete = st != KeyState.OFFLINE && tmdb.unreachable == missesBefore
+        refresh.loaded(complete, SystemClock.elapsedRealtime())
+        Log.i(
+            "couch.tmdb",
+            "lists loaded: complete=$complete trending=${trending.size} " +
+                "providers=${providerTops.mapValues { it.value.size }}",
+        )
         clampFocus()
     }
 
@@ -958,10 +985,6 @@ class HomeState(
         val now = System.currentTimeMillis()
         if (watchNextDirty || now - lastLoad.longValue > STALE_MS)
             scope.launch { reloadWatchNext() }
-        // couch runs for days: the trending and provider lists are reloaded once they expire.
-        if (tmdbLoadedAt != 0L && now - tmdbLoadedAt > TmdbCache.TTL_MS) {
-            scope.launch { reloadTmdb() }
-        }
     }
 
     // ---- focus ------------------------------------------------------------------------------
@@ -1414,6 +1437,5 @@ class HomeState(
         const val STALE_MS = 60_000L
         const val LOOKUP_TIMEOUT_MS = 4_000L
         const val PREFETCH_ITEMS = 24
-        const val TMDB_RETRY_MS = 10L * 60 * 1000
     }
 }

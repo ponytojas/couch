@@ -1,9 +1,11 @@
 package dev.ponytojas.couch.tmdb
 
+import dev.ponytojas.couch.core.DailyMix
 import dev.ponytojas.couch.tmdb.Json.int
 import dev.ponytojas.couch.tmdb.Json.obj
 import dev.ponytojas.couch.tmdb.Json.str
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 class HttpResponse(val code: Int, val body: String)
 
@@ -29,6 +31,15 @@ class TmdbService(
     private val cache: TmdbCache,
     private val key: () -> String?,
 ) {
+    private val misses = AtomicInteger()
+
+    /**
+     * Calls that got no usable answer so far (no network, a timeout, TMDB busy or down). When it
+     * grew during a load, that load served old or missing data and is worth repeating soon.
+     */
+    val unreachable: Int
+        get() = misses.get()
+
     /** `/3/configuration`: the cheapest authenticated call. */
     fun validate(): KeyState {
         val k = key()?.takeIf { it.isNotBlank() } ?: return KeyState.NONE
@@ -78,10 +89,10 @@ class TmdbService(
         return details(q.type, id, k)
     }
 
-    /** Trending titles in Spain this week, with their details; empty without key or network. */
+    /** Today's trending titles, with their details; empty without key or network. */
     fun trending(): List<Enrichment> {
         val k = key()?.takeIf { it.isNotBlank() } ?: return emptyList()
-        val tKey = "trending"
+        val tKey = "trending:day"
         val ids: List<Pair<MediaType, Int>> =
             cache.fresh(tKey)?.value?.let { readIds(it) }
                 ?: run {
@@ -99,13 +110,14 @@ class TmdbService(
     }
 
     /**
-     * The most popular titles of Spain on the provider ids (movies and series merged), with their
-     * details; cached with the TTL. Empty without key, ids or network.
+     * [day]'s share of the most popular titles of Spain on the provider ids (movies and series
+     * merged), with their details; the list is cached with the TTL. Titles whose details are out of
+     * reach are replaced by others already on disk. Empty without key, ids or network.
      */
-    fun providerTop(ids: List<Int>): List<Enrichment> {
+    fun providerTop(ids: List<Int>, day: Long): List<Enrichment> {
         val k = key()?.takeIf { it.isNotBlank() } ?: return emptyList()
         if (ids.isEmpty()) return emptyList()
-        val tKey = "top8:" + ids.joinToString(",")
+        val tKey = "pool:" + ids.joinToString(",")
         val found: List<Pair<MediaType, Int>> =
             cache.fresh(tKey)?.value?.let { readIds(it) }
                 ?: run {
@@ -125,7 +137,13 @@ class TmdbService(
                         top
                     }
                 }
-        return found.parallelMapNotNull { (type, id) -> details(type, id, k) }
+        val count = Tmdb.PROVIDER_TOP_COUNT
+        val mix = DailyMix.order(found, day, count)
+        val today = mix.take(count).parallelMapNotNull { (type, id) -> details(type, id, k) }
+        if (today.size >= count) return today
+        val spare =
+            mix.drop(count).asSequence().mapNotNull { (type, id) -> storedDetails(type, id) }
+        return today + spare.take(count - today.size)
     }
 
     /**
@@ -187,9 +205,15 @@ class TmdbService(
         return cache.read(qKey)
     }
 
+    /** The details on disk, however old; never the network. */
+    private fun storedDetails(type: MediaType, id: Int): Enrichment? =
+        cache.read(detailsKey(type, id))?.let { Enrichment.fromMap(it.value.obj()) }
+
+    private fun detailsKey(type: MediaType, id: Int) = "d:${type.path}:$id"
+
     private fun details(type: MediaType, id: Int, k: String): Enrichment? {
-        val dKey = "d:${type.path}:$id"
-        cache.fresh(dKey)?.let {
+        val dKey = detailsKey(type, id)
+        cache.fresh(dKey, TmdbCache.DETAILS_TTL_MS)?.let {
             return Enrichment.fromMap(it.value.obj())
         }
         val body = fetch(Tmdb.detailsPath(type, id), k)
@@ -198,7 +222,7 @@ class TmdbService(
             cache.write(dKey, parsed.toMap())
             return parsed
         }
-        return cache.read(dKey)?.let { Enrichment.fromMap(it.value.obj()) }
+        return storedDetails(type, id)
     }
 
     /**
@@ -228,8 +252,11 @@ class TmdbService(
     /** The body of a successful call, or null (offline or an error status). */
     private fun fetch(path: String, k: String): String? =
         try {
-            call(path, k).takeIf { it.code == HTTP_OK }?.body
+            val r = call(path, k)
+            if (r.code == HTTP_TOO_MANY || r.code >= HTTP_SERVER_ERROR) misses.incrementAndGet()
+            r.takeIf { it.code == HTTP_OK }?.body
         } catch (_: Exception) {
+            misses.incrementAndGet()
             null // IOException (offline, timeout) or anything else odd: never crash the launcher
         }
 
@@ -255,5 +282,7 @@ class TmdbService(
         const val HTTP_OK = 200
         const val HTTP_UNAUTHORIZED = 401
         const val HTTP_FORBIDDEN = 403
+        const val HTTP_TOO_MANY = 429
+        const val HTTP_SERVER_ERROR = 500
     }
 }

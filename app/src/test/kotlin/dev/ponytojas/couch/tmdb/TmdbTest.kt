@@ -416,7 +416,7 @@ class TmdbServiceTest {
             )
         val s = service(http, "abc") { now }
         assertNotNull(s.enrich(q))
-        now += TmdbCache.TTL_MS * 2
+        now += TmdbCache.DETAILS_TTL_MS * 2
         http.offline = true
         assertEquals("/b.jpg", s.enrich(q)?.backdrop) // stale beats nothing
         val other = TmdbQuery("Never seen", null, MediaType.MOVIE)
@@ -478,6 +478,61 @@ class TmdbServiceTest {
         val n = http.calls.size
         assertEquals(listOf(7), s.trending().map { it.id })
         assertEquals(n, http.calls.size)
+    }
+
+    /** Twelve series on provider 350, most popular first, each with details. */
+    private fun providerRoutes(): MutableMap<String, HttpResponse> {
+        val results = (1..12).joinToString(",") { """{"id":$it,"popularity":${100 - it}}""" }
+        val routes =
+            (1..12).associateTo(mutableMapOf()) {
+                Tmdb.detailsPath(MediaType.TV, it) to
+                    HttpResponse(200, """{"id":$it,"name":"S$it","backdrop_path":"/$it.jpg"}""")
+            }
+        routes[Tmdb.discoverPath(MediaType.TV, listOf(350))] =
+            HttpResponse(200, """{"results":[$results]}""")
+        routes[Tmdb.discoverPath(MediaType.MOVIE, listOf(350))] =
+            HttpResponse(200, """{"results":[]}""")
+        return routes
+    }
+
+    @Test
+    fun providerTopChangesFromOneDayToTheNext() {
+        val s = service(Fake(providerRoutes()), "abc")
+        val first = s.providerTop(listOf(350), day = 20).map { it.id }
+        val second = s.providerTop(listOf(350), day = 21).map { it.id }
+        assertTrue(first.first() != second.first())
+        assertTrue(first.take(6).none { it in second.take(6) })
+    }
+
+    @Test
+    fun staleListsServedOfflineAreReportedAsOutOfReach() {
+        var now = 0L
+        val http = Fake(providerRoutes())
+        val s = service(http, "abc") { now }
+        val ids = s.providerTop(listOf(350), day = 20).map { it.id }
+        assertEquals(0, s.unreachable)
+        // The TV wakes the next evening and its Wi-Fi is not up yet.
+        now += 24L * 60 * 60 * 1000
+        http.offline = true
+        assertEquals(ids, s.providerTop(listOf(350), day = 20).map { it.id })
+        assertTrue(s.unreachable > 0)
+        // Wi-Fi is back: only the lists are asked for again, the titles' details are still good.
+        val before = s.unreachable
+        http.offline = false
+        http.calls.clear()
+        s.providerTop(listOf(350), day = 20)
+        assertEquals(before, s.unreachable)
+        assertEquals(2, http.calls.size)
+    }
+
+    @Test
+    fun titlesOutOfReachAreReplacedByStoredOnes() {
+        val http = Fake(providerRoutes())
+        val s = service(http, "abc")
+        val stored = s.providerTop(listOf(350), day = 20).map { it.id }
+        http.offline = true
+        val next = s.providerTop(listOf(350), day = 21).map { it.id }
+        assertTrue(next.isNotEmpty() && next.all { it in stored })
     }
 
     @Test

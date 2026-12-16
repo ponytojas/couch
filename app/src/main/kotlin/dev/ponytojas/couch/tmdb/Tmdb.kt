@@ -134,9 +134,14 @@ object Tmdb {
             "&with_watch_monetization_types=flatrate&sort_by=popularity.desc" +
             "&with_watch_providers=${providerIds.joinToString("%7C")}"
 
+    /** Titles of one provider shown on a day. */
     const val PROVIDER_TOP_COUNT = 8
 
-    const val TRENDING_PATH = "/3/trending/all/week?language=$LANGUAGE"
+    /** Popular titles kept per provider; each day shows another part of them (`DailyMix`). */
+    const val PROVIDER_POOL_COUNT = PROVIDER_TOP_COUNT * 3
+
+    /** Today's trending list: the weekly one barely moves from one evening to the next. */
+    const val TRENDING_PATH = "/3/trending/all/day?language=$LANGUAGE"
 
     private fun encode(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
 
@@ -274,11 +279,11 @@ object Tmdb {
             )
         }
 
-    /** Movies and series merged by popularity, at most [PROVIDER_TOP_COUNT]. */
+    /** Movies and series merged by popularity, at most [PROVIDER_POOL_COUNT]. */
     fun mergeTop(lists: List<List<Triple<MediaType, Int, Double>>>) =
         lists
             .flatten()
             .sortedByDescending { it.third }
-            .take(PROVIDER_TOP_COUNT)
+            .take(PROVIDER_POOL_COUNT)
             .map { it.first to it.second }
 }
