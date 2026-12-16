@@ -531,8 +531,9 @@ All five proposals approved by the user. No new element on the home screen: one 
 2.2 GB total, about 720 MB available, status "normal". "Swap full" is only 100 MB of zram (24 MB physical); load 38 is MediaTek
 kernel threads in D state, not CPU (328 % of 400 % idle). Largest: Google Play services 120 MB, system 109, screensaver with its
 WebView 160 (cached), Play Store 112 (cached), Netflix 90 (starts itself: `NetflixService` REFRESH_RECO_ROW, service left
-running), `dtv_svc` 87, couch 50. The low-memory killer did act at 09:56 when the screensaver started. Disabling Netflix is the
-user's call (project rule: no package changes from here).
+running), `dtv_svc` 87, couch 50. The low-memory killer did act at 09:56 when the screensaver started. At the user's request Netflix was
+force-stopped (`am force-stop com.netflix.ninja`), not disabled: it started itself at boot and from two scheduled jobs, now gone.
+Still stopped after 4 min, about 70 MB more available. Opening it once makes it resident again; the same command stops it.
 
 ## Probes (read-only)
 
