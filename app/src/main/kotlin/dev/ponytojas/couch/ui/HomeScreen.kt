@@ -276,7 +276,8 @@ fun HomeScreen(state: HomeState) {
                 Pill(state, hero)
             }
             if (state.screen == Screen.SETTINGS) SettingsPanel(state)
-            if (state.screen == Screen.BROWSE) BrowsePanel(state)
+            // Its sheet replaces it: never two overlays on top of each other.
+            if (state.screen == Screen.BROWSE && state.detail == null) BrowsePanel(state)
             state.detail?.let { DetailSheet(state, it) }
         }
     }
