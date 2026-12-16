@@ -20,6 +20,7 @@ import dev.ponytojas.couch.core.ContinueWatching
 import dev.ponytojas.couch.core.DailyMix
 import dev.ponytojas.couch.core.Dir
 import dev.ponytojas.couch.core.DockOrder
+import dev.ponytojas.couch.core.Episodes
 import dev.ponytojas.couch.core.FocusNav
 import dev.ponytojas.couch.core.FocusState
 import dev.ponytojas.couch.core.HeroRotation
@@ -44,6 +45,7 @@ import dev.ponytojas.couch.data.AppEntry
 import dev.ponytojas.couch.data.AppSource
 import dev.ponytojas.couch.data.Prefs
 import dev.ponytojas.couch.data.Secrets
+import dev.ponytojas.couch.data.TitleLinkSource
 import dev.ponytojas.couch.data.TvInputSource
 import dev.ponytojas.couch.data.WatchNextSource
 import dev.ponytojas.couch.gen.Tokens
@@ -54,6 +56,7 @@ import dev.ponytojas.couch.tmdb.Enrichment
 import dev.ponytojas.couch.tmdb.KeyState
 import dev.ponytojas.couch.tmdb.ProviderMap
 import dev.ponytojas.couch.tmdb.TitleDetails
+import dev.ponytojas.couch.tmdb.TitleLinks
 import dev.ponytojas.couch.tmdb.Tmdb
 import dev.ponytojas.couch.tmdb.TmdbService
 import dev.ponytojas.couch.tmdb.queryFor
@@ -66,6 +69,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -85,16 +90,28 @@ enum class CardAction {
     EXIT_SAFE_MODE,
 }
 
-/** A trending title that plays in an app installed on this TV. */
-data class Recommendation(val e: Enrichment, val app: AppEntry)
+/** A title that plays in an app installed on this TV; [because]: the watched title behind it. */
+data class Recommendation(val e: Enrichment, val app: AppEntry, val because: String? = null)
 
 sealed interface ShelfCard {
-    data class Content(val item: WatchNextItem) : ShelfCard
+    /** The same card before and after the row changed. */
+    val id: String
 
-    data class Recommended(val rec: Recommendation) : ShelfCard
+    data class Content(val item: WatchNextItem) : ShelfCard {
+        override val id
+            get() = "wn${item.id}"
+    }
+
+    data class Recommended(val rec: Recommendation) : ShelfCard {
+        override val id
+            get() = "rec${rec.e.type}${rec.e.id}"
+    }
 
     /** A console or other HDMI device that just turned on: OK switches the TV to its input. */
-    data class Console(val input: TvInput, val since: Long) : ShelfCard
+    data class Console(val input: TvInput, val since: Long) : ShelfCard {
+        override val id
+            get() = "console${input.id}"
+    }
 
     /**
      * A card that asks for something, drawn like a Continue Watching card over the app's banner:
@@ -104,7 +121,10 @@ sealed interface ShelfCard {
         val action: CardAction,
         @StringRes val title: Int,
         @StringRes val focusedText: Int,
-    ) : ShelfCard
+    ) : ShelfCard {
+        override val id
+            get() = action.name
+    }
 }
 
 sealed interface Tile {
@@ -283,16 +303,20 @@ class HomeState(
         get() = if (consoles.isEmpty()) null else consoles.minOf { it.since } + ConsoleWatch.TTL_MS
 
     /**
-     * Applies a change of the console cards (they sit first in the row): keeps focus on its card.
+     * Applies a [change] of what the content row holds: focus stays on its card while it exists.
      */
-    private fun changeConsoles(change: () -> List<ConsoleCard>) {
-        val before = consoleCards.size
-        consoles = change()
-        val delta = consoleCards.size - before
-        if (delta != 0 && focus.zone == Zone.SHELF) {
-            focus = focus.copy(shelfIndex = (focus.shelfIndex + delta).coerceAtLeast(0))
+    private fun keepingCard(change: () -> Unit) {
+        val id = if (focus.zone == Zone.SHELF) shelfCards.getOrNull(focus.shelfIndex)?.id else null
+        change()
+        if (id != null) {
+            val now = shelfCards.indexOfFirst { it.id == id }
+            if (now >= 0 && now != focus.shelfIndex) focus = focus.copy(shelfIndex = now)
         }
         clampFocus()
+    }
+
+    private fun changeConsoles(change: () -> List<ConsoleCard>) = keepingCard {
+        consoles = change()
     }
 
     fun expireConsoles() = changeConsoles { consoleWatch.expire(SystemClock.elapsedRealtime()) }
@@ -310,6 +334,13 @@ class HomeState(
 
     /** Per provider app: its most popular titles in Spain (movies and series), best first. */
     private var providerTops by mutableStateOf<Map<String, List<Enrichment>>>(emptyMap())
+
+    /** Titles recommended for what is being watched, today's share. */
+    private var forYou by mutableStateOf<List<Pair<Enrichment, String>>>(emptyList())
+    private val forYouLock = Mutex()
+
+    /** Links into the apps for the titles they publish themselves; read when a card is opened. */
+    private var titleLinks = TitleLinks(emptyList())
 
     /** TMDB provider id to the packages that play it (runtime list over the fallback ids). */
     private var providerTable by mutableStateOf(ProviderMap.FALLBACK)
@@ -397,24 +428,41 @@ class HomeState(
     val dockApp: AppEntry?
         get() = (tiles.firstOrNull { it is Tile.App && it.app.pkg == shelfPkg } as? Tile.App)?.app
 
-    /** Continue Watching across all visible apps, most recent first. */
-    private val continueWatching: List<WatchNextItem> by derivedStateOf {
+    /** Everything started in the visible apps, finished or not, most recent first. */
+    private val watched: List<WatchNextItem> by derivedStateOf {
         val inst = installed
         val shown = visibleApps.mapTo(HashSet()) { it.pkg }
         ContinueWatching.merge(watchNext, { LaunchPolicy.targetPackage(it, inst) in shown })
     }
 
-    /** Trending titles playable in an installed, visible app, not already in Continue Watching. */
+    /** Continue Watching across all visible apps: what is not finished, most recent first. */
+    private val continueWatching: List<WatchNextItem> by derivedStateOf {
+        watched.filterNot { Episodes.finished(it, latestAired(it)) }.take(ContinueWatching.SHOWN)
+    }
+
+    private fun latestAired(item: WatchNextItem) =
+        Episodes.latestAired(looked(item)?.e?.episodes.orEmpty(), LocalDate.now())
+
+    /** "Nuevo episodio: T3 E9" when one aired lately after the one being watched. */
+    private fun newEpisodeLine(item: WatchNextItem): String? =
+        Episodes.newSince(item, latestAired(item), LocalDate.now())?.let {
+            context.getString(R.string.new_episode, it.code)
+        }
+
+    /**
+     * Titles playable in an installed, visible app and not started yet: picks for what is being
+     * watched, then trending, then each provider's popular ones.
+     */
     private val recommendations: List<Recommendation> by derivedStateOf {
         if (safeMode) return@derivedStateOf emptyList()
         val byPkg = visibleApps.associateBy { it.pkg }
-        val watching = continueWatching.mapTo(HashSet()) { Tmdb.normalize(it.title) }
-        val fromTrending = trending.mapNotNull { e ->
-            val pkg =
-                ProviderMap.resolve(e.providers, byPkg.keys, providerTable)
-                    ?: return@mapNotNull null
-            Recommendation(e, byPkg.getValue(pkg))
-        }
+        val watching = watched.mapTo(HashSet()) { Tmdb.normalize(it.title) }
+        fun playable(e: Enrichment, because: String? = null): Recommendation? =
+            ProviderMap.resolve(e.providers, byPkg.keys, providerTable)?.let {
+                Recommendation(e, byPkg.getValue(it), because)
+            }
+        val personal = forYou.mapNotNull { (e, because) -> playable(e, because) }
+        val fromTrending = trending.mapNotNull { playable(it) }
         // Trending is worldwide and short, so a provider with little in it (Apple TV+) gets its
         // own popular titles in Spain too, one app after another.
         val fromProviders =
@@ -423,7 +471,7 @@ class HomeState(
                     byPkg[pkg]?.let { app -> list.map { Recommendation(it, app) } }
                 }
             )
-        (fromTrending + fromProviders)
+        (personal + fromTrending + fromProviders)
             .filter { it.e.backdrop != null && Tmdb.normalize(it.e.title) !in watching }
             .distinctBy { it.e.type to it.e.id }
     }
@@ -687,7 +735,9 @@ class HomeState(
         return HeroSpec(
             title = e.title,
             meta = e.metaLine,
-            line = context.getString(R.string.rec_available, rec.app.label),
+            line =
+                if (rec.because == null) context.getString(R.string.rec_available, rec.app.label)
+                else context.getString(R.string.rec_because, rec.because, rec.app.label),
             art = e.backdrop?.let { ImageSrc.Uri(Tmdb.backdropUrl(it)) },
             logo = e.logo?.let { ImageSrc.Uri(Tmdb.logoUrl(it)) },
             banner = bannerOf(rec.app),
@@ -733,7 +783,10 @@ class HomeState(
         return HeroSpec(
             title = e.title,
             meta = e.metaLine,
-            line = item.progressLine,
+            line =
+                listOfNotNull(item.progressLine, newEpisodeLine(item)).joinToString(" · ").ifEmpty {
+                    null
+                },
             progress = item.started,
             art = backdrop ?: own,
             logo = e.logo?.let { ImageSrc.Uri(Tmdb.logoUrl(it)) },
@@ -747,15 +800,42 @@ class HomeState(
         if (item.key() !in waitOver) waitOver = waitOver + item.key()
     }
 
+    /** Picks for the latest titles being watched; cached like everything else from TMDB. */
+    private suspend fun loadForYou() {
+        if (!enrichActive) return
+        val items = watched.filterNot { ArtPolicy.lowRes(it.pkg) }.take(FOR_YOU_SEEDS)
+        val apps = visibleApps.mapTo(HashSet()) { it.pkg }
+        val table = providerTable
+        val day = LocalDate.now().toEpochDay()
+        // One at a time: a second caller then finds the first one's answers in the cache.
+        val found = forYouLock.withLock {
+            withContext(Dispatchers.IO) {
+                try {
+                    val seeds =
+                        items
+                            .mapNotNull { tmdb.enrich(queryFor(it)) }
+                            .distinctBy { it.type to it.id }
+                    tmdb.forYou(seeds, day) {
+                        ProviderMap.resolve(it.providers, apps, table) != null
+                    }
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+        }
+        keepingCard { forYou = found }
+    }
+
     /** Looks up the whole Continue Watching row in the background (small JSON, cache first). */
     suspend fun prefetchRow() {
         if (!enrichActive) return
-        for (item in continueWatching.take(PREFETCH_ITEMS)) ensureEnriched(item)
+        for (item in watched) ensureEnriched(item)
+        loadForYou()
     }
 
     /** Ids of the Continue Watching row, to restart [prefetchRow] when it changes. */
     val rowKey: String
-        get() = continueWatching.joinToString(",") { it.id.toString() }
+        get() = watched.joinToString(",") { it.id.toString() }
 
     /** Backdrop URIs of the cards next to the focused one (images only for the neighbours). */
     val neighbourArt: List<ImageSrc.Uri>
@@ -782,7 +862,9 @@ class HomeState(
                 withTimeoutOrNull(LOOKUP_TIMEOUT_MS) {
                     withContext(Dispatchers.IO) { tmdb.enrich(queryFor(item)) }
                 }
-            enrichments = enrichments + (item.key() to Looked(e, System.currentTimeMillis()))
+            keepingCard {
+                enrichments = enrichments + (item.key() to Looked(e, System.currentTimeMillis()))
+            }
         } finally {
             asked.remove(item.key())
         }
@@ -861,9 +943,8 @@ class HomeState(
             } catch (_: Throwable) {
                 emptyMap()
             }
-        watchNext = loaded
+        keepingCard { watchNext = loaded }
         lastLoad.longValue = System.currentTimeMillis()
-        clampFocus()
     }
 
     /**
@@ -906,6 +987,7 @@ class HomeState(
             tmdbState = KeyState.NONE
             trending = emptyList()
             providerTops = emptyMap()
+            forYou = emptyList()
             enrichments = emptyMap()
             refresh.stop()
             return
@@ -918,6 +1000,7 @@ class HomeState(
         if (st == KeyState.INVALID) {
             trending = emptyList()
             providerTops = emptyMap()
+            forYou = emptyList()
             refresh.stop()
             return
         }
@@ -953,9 +1036,15 @@ class HomeState(
                         emptyList()
                     }
                 }
-            providerTops = tops.awaitAll().toMap().filterValues { it.isNotEmpty() }
-            trending = trend.await()
+            val newTops = tops.awaitAll().toMap().filterValues { it.isNotEmpty() }
+            val newTrending = trend.await()
+            keepingCard {
+                providerTops = newTops
+                trending = newTrending
+            }
         }
+        loadForYou()
+        loadTitleLinks()
         // Out of reach (often: the TV woke up before its Wi-Fi) means what is shown is old, even
         // though the lists are not empty: try again soon.
         val complete = st != KeyState.OFFLINE && tmdb.unreachable == missesBefore
@@ -963,10 +1052,31 @@ class HomeState(
         Log.i(
             "couch.tmdb",
             "lists loaded: complete=$complete trending=${trending.size} " +
-                "providers=${providerTops.mapValues { it.value.size }}",
+                "providers=${providerTops.mapValues { it.value.size }} forYou=${forYou.size} " +
+                "links=${titleLinks.size} linked=${linkedCounts()}",
         )
-        clampFocus()
     }
+
+    private suspend fun loadTitleLinks() {
+        if (access != Access.GRANTED) return
+        val inst = installed
+        titleLinks =
+            withContext(Dispatchers.IO) {
+                try {
+                    TitleLinks(TitleLinkSource.load(context)) {
+                        LaunchPolicy.targetPackage(it, inst)
+                    }
+                } catch (_: Throwable) {
+                    TitleLinks(emptyList())
+                }
+            }
+    }
+
+    /** For the log: per app, how many recommendations open their title and how many there are. */
+    private fun linkedCounts() =
+        recommendations
+            .groupBy { it.app.pkg }
+            .mapValues { (pkg, l) -> "${l.count { titleLinks.find(pkg, it.e) != null }}/${l.size}" }
 
     /** Watch Next changed. While another app is on top (playback) only noted, read on resume. */
     fun scheduleReload() {
@@ -1225,7 +1335,12 @@ class HomeState(
     private fun activateCard(card: ShelfCard? = shelfCards.getOrNull(focus.shelfIndex)) {
         when (card) {
             is ShelfCard.Content -> launcher.openContent(card.item, allApps.associateBy { it.pkg })
-            is ShelfCard.Recommended -> launcher.openApp(card.rec.app)
+            is ShelfCard.Recommended -> {
+                // The title itself when its app publishes a link to it, else the app.
+                val link = titleLinks.find(card.rec.app.pkg, card.rec.e)
+                if (link == null) launcher.openApp(card.rec.app)
+                else launcher.openLink(link.pkg, link.link, allApps.associateBy { it.pkg })
+            }
             is ShelfCard.Console ->
                 if (launcher.openInput(card.input, null)) {
                     changeConsoles { consoleWatch.dismiss(card.input.id) }
@@ -1436,6 +1551,6 @@ class HomeState(
         const val DEBOUNCE_MS = 2_000L
         const val STALE_MS = 60_000L
         const val LOOKUP_TIMEOUT_MS = 4_000L
-        const val PREFETCH_ITEMS = 24
+        const val FOR_YOU_SEEDS = 6
     }
 }

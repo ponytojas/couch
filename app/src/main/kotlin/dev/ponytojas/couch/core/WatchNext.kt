@@ -18,6 +18,8 @@ data class WatchNextItem(
     /** `TvContract.WatchNextPrograms.COLUMN_TYPE`, -1 when unknown. */
     val mediaType: Int = -1,
     val year: Int? = null,
+    val season: Int? = null,
+    val episode: Int? = null,
 ) {
     /** A series (type series, season or episode, or an episode code), else a film. */
     val isSeries: Boolean
@@ -48,7 +50,11 @@ private const val TYPE_TV_SERIES = 1
 private const val TYPE_TV_EPISODE = 3
 
 object ContinueWatching {
-    const val LIMIT = 12
+    /** Items looked at (and looked up): some turn out to be finished. */
+    const val LIMIT = 16
+
+    /** Cards shown, so the recommendations behind them stay within reach. */
+    const val SHOWN = 8
 
     /**
      * Continue Watching across apps: the items of every package [keep] accepts, most recently

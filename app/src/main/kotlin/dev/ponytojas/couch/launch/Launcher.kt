@@ -24,10 +24,14 @@ class Launcher(private val context: Context) {
     /**
      * Opens a Continue Watching item; falls back to launching the app when the link is unusable.
      */
-    fun openContent(item: WatchNextItem, installedApps: Map<String, AppEntry>): Boolean {
-        val target = LaunchPolicy.targetPackage(item.pkg, installedApps.keys)
+    fun openContent(item: WatchNextItem, installedApps: Map<String, AppEntry>): Boolean =
+        openLink(item.pkg, item.link, installedApps)
+
+    /** Opens [link], published by [pkg]; falls back to launching the app. */
+    fun openLink(pkg: String, link: String?, installedApps: Map<String, AppEntry>): Boolean {
+        val target = LaunchPolicy.targetPackage(pkg, installedApps.keys)
         val started = guarded {
-            val intent = buildIntent(item, target) ?: return@guarded false
+            val intent = buildIntent(pkg, link?.trim(), target) ?: return@guarded false
             val resolved =
                 context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
             if (!LaunchPolicy.mayLaunch(resolved, target)) return@guarded false
@@ -49,14 +53,13 @@ class Launcher(private val context: Context) {
         } catch (_: Throwable) {}
     }
 
-    private fun buildIntent(item: WatchNextItem, target: String): Intent? {
-        val link = item.link?.trim()
+    private fun buildIntent(pkg: String, link: String?, target: String): Intent? {
         return when (LinkClassifier.classify(link)) {
             LinkKind.INTENT_SCHEME -> {
                 val parsed = Intent.parseUri(link, Intent.URI_INTENT_SCHEME)
                 parsed.selector = null
                 parsed.flags = LaunchPolicy.stripGrantFlags(parsed.flags)
-                if (target != item.pkg) {
+                if (target != pkg) {
                     parsed.component = null
                     parsed.`package` = target
                 }

@@ -48,6 +48,8 @@ object WatchNextSource {
                         code = episodeCode(season, episode),
                         mediaType = if (c.isNull(12)) -1 else c.getInt(12),
                         year = c.getString(13)?.trim()?.take(4)?.toIntOrNull(),
+                        season = season?.trim()?.toIntOrNull(),
+                        episode = episode?.trim()?.toIntOrNull(),
                     )
             }
         }

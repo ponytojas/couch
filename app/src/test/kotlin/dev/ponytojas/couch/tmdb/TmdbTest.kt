@@ -536,6 +536,27 @@ class TmdbServiceTest {
     }
 
     @Test
+    fun forYouPrefersSharedTitlesPlayableHereAndSkipsTheSeeds() {
+        val routes =
+            (1..5).associateTo(mutableMapOf()) {
+                Tmdb.detailsPath(MediaType.TV, it) to
+                    HttpResponse(200, """{"id":$it,"name":"S$it","backdrop_path":"/$it.jpg"}""")
+            }
+        routes[Tmdb.similarPath(MediaType.TV, 1)] =
+            HttpResponse(200, """{"results":[{"id":2},{"id":3},{"id":4}]}""")
+        routes[Tmdb.similarPath(MediaType.TV, 2)] =
+            HttpResponse(200, """{"results":[{"id":5,"media_type":"tv"},{"id":4},{"id":1}]}""")
+        val s = service(Fake(routes), "abc")
+        val seeds =
+            listOf(1, 2).map {
+                Enrichment(it, MediaType.TV, "S$it", null, null, null, null, null, emptyList())
+            }
+        val picks = s.forYou(seeds, day = 0) { it.id != 3 }
+        assertEquals(listOf(4 to "S2", 5 to "S2"), picks.map { it.first.id to it.second })
+        assertTrue(service(Fake(), null).forYou(seeds, 0) { true }.isEmpty())
+    }
+
+    @Test
     fun providersAreFetchedOnceMergedAndCached() {
         val http =
             Fake(

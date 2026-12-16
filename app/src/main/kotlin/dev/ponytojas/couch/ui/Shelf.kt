@@ -336,14 +336,7 @@ private fun Cards(state: HomeState, cards: List<ShelfCard>) {
         cards.forEachIndexed { i, card ->
             // Only the cards that show are composed (and decoded): the scroll window plus one.
             if (i in (first - 1)..(first + VISIBLE_CARDS) && (i - first) < composed) {
-                val id =
-                    when (card) {
-                        is ShelfCard.Content -> "wn${card.item.id}"
-                        is ShelfCard.Recommended -> "rec${card.rec.e.type}${card.rec.e.id}"
-                        is ShelfCard.Action -> card.action.name
-                        is ShelfCard.Console -> "console${card.input.id}"
-                    }
-                key(id) {
+                key(card.id) {
                     ShelfCardView(
                         card,
                         art = art,

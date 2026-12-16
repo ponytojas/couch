@@ -147,6 +147,49 @@ class TmdbService(
     }
 
     /**
+     * [day]'s picks from what TMDB recommends for [seeds] (what is being watched, most recent
+     * first), each with the seed's title. Titles several seeds lead to come first; only those
+     * [playable] here. The seeds themselves are left out. Empty without key or network.
+     */
+    fun forYou(
+        seeds: List<Enrichment>,
+        day: Long,
+        playable: (Enrichment) -> Boolean,
+    ): List<Pair<Enrichment, String>> {
+        val k = key()?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val lists = seeds.parallelMapNotNull { s ->
+            similar(s.type, s.id, k).map { it to s.title }
+        }
+        val own = seeds.mapTo(HashSet()) { it.type to it.id }
+        val pool =
+            DailyMix.interleave(lists)
+                .filter { it.first !in own }
+                .groupBy({ it.first }, { it.second })
+                .entries
+                .sortedByDescending { it.value.size } // stable: equal ones keep their turn
+                .take(FOR_YOU_POOL)
+        val found = pool.parallelMapNotNull { (title, because) ->
+            details(title.first, title.second, k)
+                ?.takeIf { it.backdrop != null && playable(it) }
+                ?.let { it to because.first() }
+        }
+        return DailyMix.order(found, day, FOR_YOU_COUNT).take(FOR_YOU_COUNT)
+    }
+
+    private fun similar(type: MediaType, id: Int, k: String): List<Pair<MediaType, Int>> {
+        val sKey = "similar:${type.path}:$id"
+        cache.fresh(sKey, TmdbCache.DETAILS_TTL_MS)?.let {
+            return readIds(it.value).orEmpty()
+        }
+        val body =
+            fetch(Tmdb.similarPath(type, id), k)
+                ?: return cache.read(sKey)?.value?.let { readIds(it) }.orEmpty()
+        val parsed = Tmdb.parseSimilar(type, body)
+        cache.write(sKey, parsed.map { mapOf("t" to it.first.path, "id" to it.second) })
+        return parsed
+    }
+
+    /**
      * Watch providers of Spain (movie and tv lists merged), cached for the TTL: the runtime source
      * of the provider ids. Empty without key or network (the fallback ids then apply).
      */
@@ -209,7 +252,7 @@ class TmdbService(
     private fun storedDetails(type: MediaType, id: Int): Enrichment? =
         cache.read(detailsKey(type, id))?.let { Enrichment.fromMap(it.value.obj()) }
 
-    private fun detailsKey(type: MediaType, id: Int) = "d:${type.path}:$id"
+    private fun detailsKey(type: MediaType, id: Int) = "d2:${type.path}:$id"
 
     private fun details(type: MediaType, id: Int, k: String): Enrichment? {
         val dKey = detailsKey(type, id)
@@ -271,6 +314,8 @@ class TmdbService(
 
     private companion object {
         const val PARALLEL_CALLS = 4
+        const val FOR_YOU_COUNT = 8
+        const val FOR_YOU_POOL = 30
 
         /** Shared by every service: TMDB calls never run more than [PARALLEL_CALLS] at once. */
         val workers: java.util.concurrent.ExecutorService =

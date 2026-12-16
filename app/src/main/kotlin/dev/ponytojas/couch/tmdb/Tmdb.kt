@@ -1,5 +1,6 @@
 package dev.ponytojas.couch.tmdb
 
+import dev.ponytojas.couch.core.Episode
 import dev.ponytojas.couch.core.WatchNextItem
 import dev.ponytojas.couch.tmdb.Json.arr
 import dev.ponytojas.couch.tmdb.Json.int
@@ -7,6 +8,8 @@ import dev.ponytojas.couch.tmdb.Json.num
 import dev.ponytojas.couch.tmdb.Json.obj
 import dev.ponytojas.couch.tmdb.Json.str
 import java.text.Normalizer
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
 
 enum class MediaType(val path: String) {
     MOVIE("movie"),
@@ -45,6 +48,10 @@ data class Enrichment(
     val rating: Double?,
     /** `watch/providers.results.ES.flatrate` provider ids. */
     val providers: List<Int>,
+    /** The title in its own language, when it is another one. */
+    val original: String? = null,
+    /** A series' last and next episodes. */
+    val episodes: List<Episode> = emptyList(),
 ) {
     /** "2019 · Drama · 8,1": year, first genre and rating, whatever is known. */
     val metaLine: String?
@@ -68,6 +75,11 @@ data class Enrichment(
             "genre" to genre,
             "rating" to rating,
             "providers" to providers,
+            "original" to original,
+            "episodes" to
+                episodes.map {
+                    mapOf("s" to it.season, "n" to it.number, "d" to it.airDate.toString())
+                },
         )
 
     companion object {
@@ -85,6 +97,10 @@ data class Enrichment(
                 m["genre"].str(),
                 m["rating"].num(),
                 m["providers"].arr().mapNotNull { it.int() },
+                m["original"].str(),
+                m["episodes"].arr().mapNotNull {
+                    Tmdb.episode(it.obj(), season = "s", number = "n", date = "d")
+                },
             )
         }
     }
@@ -122,6 +138,10 @@ object Tmdb {
     fun detailsPath(type: MediaType, id: Int) =
         "/3/${type.path}/$id?language=$LANGUAGE&append_to_response=images,watch/providers" +
             "&include_image_language=null,es,en"
+
+    /** Titles people who liked this one also like. */
+    fun similarPath(type: MediaType, id: Int) =
+        "/3/${type.path}/$id/recommendations?language=$LANGUAGE"
 
     const val CONFIGURATION_PATH = "/3/configuration"
     const val PROVIDERS_MOVIE_PATH =
@@ -239,17 +259,39 @@ object Tmdb {
                 .obj()
                 ?.get("flatrate")
                 .arr()
+        val title = (o["title"] ?: o["name"]).str() ?: return null
         return Enrichment(
             id = id,
             type = type,
-            title = (o["title"] ?: o["name"]).str() ?: return null,
+            title = title,
             backdrop = pickBackdrop(imgs?.get("backdrops").arr(), o["backdrop_path"].str()),
             logo = pickLogo(imgs?.get("logos").arr()),
             year = yearOf((o["release_date"] ?: o["first_air_date"]).str()),
             genre = o["genres"].arr().firstNotNullOfOrNull { it.obj()?.get("name").str() },
             rating = o["vote_average"].num()?.takeIf { voteCount > 0 && it > 0.0 },
             providers = flat.mapNotNull { it.obj()?.get("provider_id").int() },
+            original = (o["original_title"] ?: o["original_name"]).str()?.takeIf { it != title },
+            episodes =
+                listOf("last_episode_to_air", "next_episode_to_air").mapNotNull {
+                    episode(o[it].obj(), "season_number", "episode_number", "air_date")
+                },
         )
+    }
+
+    internal fun episode(
+        o: Map<String, Any?>?,
+        season: String,
+        number: String,
+        date: String,
+    ): Episode? {
+        o ?: return null
+        val aired =
+            try {
+                LocalDate.parse(o[date].str() ?: return null)
+            } catch (_: DateTimeParseException) {
+                return null
+            }
+        return Episode(o[season].int() ?: return null, o[number].int() ?: return null, aired)
     }
 
     // ---- trending ---------------------------------------------------------------------------
@@ -267,6 +309,15 @@ object Tmdb {
                 type to id
             }
             .take(TRENDING_COUNT)
+
+    /** `/recommendations` results for a [type] title, best first. */
+    fun parseSimilar(type: MediaType, body: String): List<Pair<MediaType, Int>> =
+        Json.parse(body).obj()?.get("results").arr().mapNotNull { r ->
+            val o = r.obj() ?: return@mapNotNull null
+            val kind = o["media_type"].str()
+            val of = if (kind == null) type else MediaType.of(kind) ?: return@mapNotNull null
+            of to (o["id"].int() ?: return@mapNotNull null)
+        }
 
     /** `/discover` results as (type, id, popularity); the caller merges movies and series. */
     fun parseDiscover(type: MediaType, body: String): List<Triple<MediaType, Int, Double>> =
