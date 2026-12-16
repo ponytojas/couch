@@ -23,6 +23,24 @@ object Episodes {
     fun latestAired(known: List<Episode>, today: LocalDate): Episode? =
         known.filter { it.season > 0 && it.airDate < today }.maxOrNull()
 
+    /** The next episode still to come, or null; one that airs today is not out here yet. */
+    fun next(known: List<Episode>, today: LocalDate): Episode? =
+        known.filter { it.season > 0 && it.airDate >= today }.minByOrNull { it.airDate }
+
+    /** "hoy", "mañana", "21 dic" or, in another year, "3 ene 2027". */
+    fun day(date: LocalDate, today: LocalDate): String =
+        when (date) {
+            today -> "hoy"
+            today.plusDays(1) -> "mañana"
+            else ->
+                "${date.dayOfMonth} ${MONTHS[date.monthValue - 1]}" +
+                    if (date.year == today.year) "" else " ${date.year}"
+        }
+
+    /** True when [item] is at (or past) the latest episode that has aired. */
+    fun upToDate(item: WatchNextItem, latest: Episode?): Boolean =
+        item.season != null && item.episode != null && latest != null && !isAfter(latest, item)
+
     /** The episode to announce on [item]: later than the one being watched, aired recently. */
     fun newSince(item: WatchNextItem, latest: Episode?, today: LocalDate): Episode? =
         latest?.takeIf {
@@ -47,4 +65,7 @@ object Episodes {
     }
 
     private const val FINISHED = 0.95f
+
+    private val MONTHS =
+        listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 }

@@ -34,6 +34,49 @@ data class SearchHit(
 fun queryFor(item: WatchNextItem) =
     TmdbQuery(item.title.trim(), item.year, if (item.isSeries) MediaType.TV else MediaType.MOVIE)
 
+/** What a title is like, for the recommendations: TMDB ids, plus the maker's name to show. */
+data class Traits(
+    /** Film genre ids; a series' own genres are mapped to them. */
+    val genres: List<Int> = emptyList(),
+    val keywords: List<Int> = emptyList(),
+    /** Director or creators first, then the top of the cast. */
+    val people: List<Int> = emptyList(),
+    /** The director's or first creator's name. */
+    val maker: String? = null,
+    /** Minutes: the film, or one episode. */
+    val runtime: Int? = null,
+    val votes: Int = 0,
+) {
+    /** Whether the first of [people] is [maker]. */
+    val makerId: Int?
+        get() = if (maker != null) people.firstOrNull() else null
+
+    fun toMap(): Map<String, Any?> =
+        mapOf(
+            "g" to genres,
+            "k" to keywords,
+            "p" to people,
+            "m" to maker,
+            "r" to runtime,
+            "v" to votes,
+        )
+
+    companion object {
+        fun fromMap(m: Map<String, Any?>?): Traits {
+            m ?: return Traits()
+            fun ids(key: String) = m[key].arr().mapNotNull { it.int() }
+            return Traits(
+                ids("g"),
+                ids("k"),
+                ids("p"),
+                m["m"].str(),
+                m["r"].int(),
+                m["v"].int() ?: 0,
+            )
+        }
+    }
+}
+
 /** Everything the hero and the recommendation cards need about one title. */
 data class Enrichment(
     val id: Int,
@@ -52,6 +95,7 @@ data class Enrichment(
     val original: String? = null,
     /** A series' last and next episodes. */
     val episodes: List<Episode> = emptyList(),
+    val traits: Traits = Traits(),
 ) {
     /** "2019 · Drama · 8,1": year, first genre and rating, whatever is known. */
     val metaLine: String?
@@ -80,6 +124,7 @@ data class Enrichment(
                 episodes.map {
                     mapOf("s" to it.season, "n" to it.number, "d" to it.airDate.toString())
                 },
+            "traits" to traits.toMap(),
         )
 
     companion object {
@@ -101,6 +146,7 @@ data class Enrichment(
                 m["episodes"].arr().mapNotNull {
                     Tmdb.episode(it.obj(), season = "s", number = "n", date = "d")
                 },
+                Traits.fromMap(m["traits"].obj()),
             )
         }
     }
@@ -142,7 +188,8 @@ object Tmdb {
     }
 
     fun detailsPath(type: MediaType, id: Int) =
-        "/3/${type.path}/$id?language=$LANGUAGE&append_to_response=images,watch/providers" +
+        "/3/${type.path}/$id?language=$LANGUAGE&append_to_response=images,watch/providers," +
+            "keywords,credits" +
             "&include_image_language=null,es,en"
 
     /** Titles people who liked this one also like. */
@@ -281,8 +328,58 @@ object Tmdb {
                 listOf("last_episode_to_air", "next_episode_to_air").mapNotNull {
                     episode(o[it].obj(), "season_number", "episode_number", "air_date")
                 },
+            traits = parseTraits(type, o),
         )
     }
+
+    private fun parseTraits(type: MediaType, o: Map<String, Any?>): Traits {
+        val credits = o["credits"].obj()
+        val makers =
+            if (type == MediaType.TV) o["created_by"].arr().mapNotNull { it.obj() }
+            else
+                credits
+                    ?.get("crew")
+                    .arr()
+                    .mapNotNull { it.obj() }
+                    .filter {
+                        it["job"].str() == "Director"
+                    }
+        val cast =
+            credits
+                ?.get("cast")
+                .arr()
+                .mapNotNull { it.obj() }
+                .sortedBy { it["order"].int() ?: Int.MAX_VALUE }
+        // Series list theirs as "results", films as "keywords".
+        val words = o["keywords"].obj()?.let { it["keywords"] ?: it["results"] }.arr()
+        fun ids(list: List<Any?>) = list.mapNotNull { it.obj()?.get("id").int() }
+        val lead = makers.firstOrNull { it["id"].int() != null }
+        return Traits(
+            genres = ids(o["genres"].arr()).flatMap { SERIES_GENRES[it] ?: listOf(it) }.distinct(),
+            keywords = ids(words).take(MAX_KEYWORDS),
+            people =
+                (listOfNotNull(lead?.get("id").int()) +
+                        ids(makers).take(MAX_MAKERS) +
+                        ids(cast).take(MAX_CAST))
+                    .distinct(),
+            maker = lead?.get("name").str(),
+            runtime =
+                (if (type == MediaType.MOVIE) o["runtime"].int()
+                    else
+                        o["last_episode_to_air"].obj()?.get("runtime").int()
+                            ?: o["episode_run_time"].arr().firstNotNullOfOrNull { it.int() })
+                    ?.takeIf { it > 0 },
+            votes = o["vote_count"].int() ?: 0,
+        )
+    }
+
+    private const val MAX_KEYWORDS = 12
+    private const val MAX_MAKERS = 2
+    private const val MAX_CAST = 3
+
+    /** Series genres as film ones: action and adventure, science fiction and fantasy, war. */
+    private val SERIES_GENRES =
+        mapOf(10759 to listOf(28, 12), 10765 to listOf(878, 14), 10768 to listOf(10752))
 
     internal fun episode(
         o: Map<String, Any?>?,

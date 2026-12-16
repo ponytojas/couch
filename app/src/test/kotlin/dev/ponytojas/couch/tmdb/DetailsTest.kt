@@ -52,6 +52,36 @@ class TitleDetailsParsingTest {
     }
 
     @Test
+    fun theTrailerIsSpanishThenEnglishAndOnlyFromYouTube() {
+        fun video(key: String, type: String, lang: String, site: String = "YouTube") =
+            mapOf("key" to key, "type" to type, "iso_639_1" to lang, "site" to site)
+        val english = video("english1", "Trailer", "en")
+        val teaser = video("teaser_es", "Teaser", "es")
+        val spanish = video("spanish1", "Trailer", "es")
+        val official = video("official", "Trailer", "es") + ("official" to true)
+        assertEquals("english1", TmdbDetails.pickTrailer(listOf(teaser, english)))
+        assertEquals("official", TmdbDetails.pickTrailer(listOf(english, spanish, official)))
+        assertEquals("teaser_es", TmdbDetails.pickTrailer(listOf(teaser)))
+        assertNull(
+            TmdbDetails.pickTrailer(
+                listOf(
+                    video("vimeo123", "Trailer", "es", site = "Vimeo"),
+                    video("clip1234", "Clip", "es"),
+                    video("a&b=c?", "Trailer", "es"),
+                )
+            )
+        )
+    }
+
+    @Test
+    fun theTrailerSurvivesTheCache() {
+        val d = TmdbDetails.parse(MediaType.MOVIE, MOVIE_BODY)!!.copy(trailer = "abcdefgh")
+        @Suppress("UNCHECKED_CAST")
+        val back = TitleDetails.fromMap(Json.parse(jsonWrite(d.toMap())) as Map<String, Any?>)
+        assertEquals("abcdefgh", back?.trailer)
+    }
+
+    @Test
     fun formats() {
         assertEquals("45 min", TitleDetails.formatRuntime(45))
         assertEquals("2 h", TitleDetails.formatRuntime(120))

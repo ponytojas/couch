@@ -22,6 +22,8 @@ data class TitleDetails(
     val rating: Double?,
     /** The top billed cast, at most [CAST_COUNT]. */
     val cast: List<String>,
+    /** YouTube id of the trailer, or null. */
+    val trailer: String? = null,
 ) {
     /** "2019 · Drama, Suspense · 2 h 15 min · 8,1" (a series: "3 temporadas"); what is known. */
     val metaLine: String?
@@ -47,6 +49,7 @@ data class TitleDetails(
             "seasons" to seasons,
             "rating" to rating,
             "cast" to cast,
+            "trailer" to trailer,
         )
 
     companion object {
@@ -76,6 +79,7 @@ data class TitleDetails(
                 seasons = m["seasons"].int(),
                 rating = m["rating"].num(),
                 cast = m["cast"].arr().mapNotNull { it.str() },
+                trailer = m["trailer"].str(),
             )
         }
     }
@@ -86,7 +90,8 @@ object TmdbDetails {
     const val FALLBACK_LANGUAGE = "en-US"
 
     fun path(type: MediaType, id: Int) =
-        "/3/${type.path}/$id?language=${Tmdb.LANGUAGE}&append_to_response=credits"
+        "/3/${type.path}/$id?language=${Tmdb.LANGUAGE}&append_to_response=credits,videos" +
+            "&include_video_language=es,en,null"
 
     /** Only the overview is wanted from this one (for titles TMDB has no Spanish synopsis for). */
     fun fallbackPath(type: MediaType, id: Int) = "/3/${type.path}/$id?language=$FALLBACK_LANGUAGE"
@@ -121,8 +126,32 @@ object TmdbDetails {
                 if (type == MediaType.TV) o["number_of_seasons"].int()?.takeIf { it > 0 } else null,
             rating = o["vote_average"].num()?.takeIf { voteCount > 0 && it > 0.0 },
             cast = cast,
+            trailer = pickTrailer(o["videos"].obj()?.get("results").arr()),
         )
     }
+
+    /**
+     * The YouTube trailer to offer: a trailer before a teaser, Spanish before English before any
+     * other, official before not; null when there is neither.
+     */
+    fun pickTrailer(videos: List<Any?>): String? =
+        videos
+            .mapNotNull { it.obj() }
+            .filter { it["site"].str() == "YouTube" && it["type"].str() in VIDEO_TYPES }
+            .sortedWith(
+                compareBy<Map<String, Any?>> { VIDEO_TYPES.indexOf(it["type"].str()) }
+                    .thenBy { v ->
+                        VIDEO_LANGUAGES.indexOf(v["iso_639_1"].str()).let {
+                            if (it < 0) VIDEO_LANGUAGES.size else it
+                        }
+                    }
+                    .thenBy { it["official"] != true }
+            )
+            .firstNotNullOfOrNull { v -> v["key"].str()?.takeIf { YOUTUBE_ID.matches(it) } }
+
+    private val VIDEO_TYPES = listOf("Trailer", "Teaser")
+    private val VIDEO_LANGUAGES = listOf("es", "en")
+    private val YOUTUBE_ID = Regex("[A-Za-z0-9_-]{6,20}")
 
     /** The overview of a fallback-language body, or null. */
     fun parseOverview(body: String): String? = Json.parse(body).obj()?.let { overviewOf(it) }

@@ -160,10 +160,20 @@ class TmdbService(
         seeds: List<Enrichment>,
         day: Long,
         playable: (Enrichment) -> Boolean,
-    ): List<Pair<Enrichment, String>> {
+    ): List<Pair<Enrichment, String>> =
+        related(seeds, playable)
+            .map { (e, because) -> e to because.first().title }
+            .let { DailyMix.order(it, day, FOR_YOU_COUNT) }
+            .take(FOR_YOU_COUNT)
+
+    /** Every title TMDB recommends for [seeds] and [playable] here, each with the seeds behind. */
+    fun related(
+        seeds: List<Enrichment>,
+        playable: (Enrichment) -> Boolean,
+    ): List<Pair<Enrichment, List<Enrichment>>> {
         val k = key()?.takeIf { it.isNotBlank() } ?: return emptyList()
         val lists = seeds.parallelMapNotNull { s ->
-            similar(s.type, s.id, k).map { it to s.title }
+            similar(s.type, s.id, k).map { it to s }
         }
         val own = seeds.mapTo(HashSet()) { it.type to it.id }
         val pool =
@@ -173,12 +183,11 @@ class TmdbService(
                 .entries
                 .sortedByDescending { it.value.size } // stable: equal ones keep their turn
                 .take(FOR_YOU_POOL)
-        val found = pool.parallelMapNotNull { (title, because) ->
+        return pool.parallelMapNotNull { (title, because) ->
             details(title.first, title.second, k)
                 ?.takeIf { it.backdrop != null && playable(it) }
-                ?.let { it to because.first() }
+                ?.let { it to because }
         }
-        return DailyMix.order(found, day, FOR_YOU_COUNT).take(FOR_YOU_COUNT)
     }
 
     /**
@@ -293,9 +302,12 @@ class TmdbService(
 
     /** The details on disk, however old; never the network. */
     private fun storedDetails(type: MediaType, id: Int): Enrichment? =
-        cache.read(detailsKey(type, id))?.let { Enrichment.fromMap(it.value.obj()) }
+        (cache.read(detailsKey(type, id)) ?: cache.read("d2:${type.path}:$id"))?.let {
+            Enrichment.fromMap(it.value.obj())
+        }
 
-    private fun detailsKey(type: MediaType, id: Int) = "d2:${type.path}:$id"
+    /** d2 was the same without [Traits]: still good when there is no network. */
+    private fun detailsKey(type: MediaType, id: Int) = "d3:${type.path}:$id"
 
     private fun details(
         type: MediaType,
@@ -323,7 +335,7 @@ class TmdbService(
      */
     fun titleDetails(type: MediaType, id: Int): TitleDetails? {
         val k = key()?.takeIf { it.isNotBlank() } ?: return null
-        val dKey = "full:${type.path}:$id"
+        val dKey = "full2:${type.path}:$id"
         cache.fresh(dKey)?.let {
             return TitleDetails.fromMap(it.value.obj())
         }
