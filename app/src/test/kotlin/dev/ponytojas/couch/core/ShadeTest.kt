@@ -80,18 +80,30 @@ class ShadeSideTest {
         val h = 180
         val bg = 0xFF101418.toInt()
         val grey = 0xFF808080.toInt()
-        for (side in listOf(false, true)) {
+        for ((side, boost) in listOf(false to 0f, true to 0f, true to 0.6f, true to 1f)) {
             for (y in 0 until h) {
                 val px = IntArray(w) { grey }
-                Shade.row(px, y, w, h, bg, ANCHOR_X, ANCHOR_Y, side)
+                Shade.row(px, y, w, h, bg, ANCHOR_X, ANCHOR_Y, side, boost)
                 for (x in 0 until w) {
-                    val a = Shade.alpha(x, y, w, h, ANCHOR_X, ANCHOR_Y, side)
+                    val a = Shade.alpha(x, y, w, h, ANCHOR_X, ANCHOR_Y, side, boost)
                     val want =
                         if (a <= 0f) 0x80 else ((0x80 * (1f - a)) + (0x10 * a) + 0.5f).toInt()
                     assertEquals("side=$side x=$x y=$y", want, px[x] shr 16 and 0xFF)
                 }
             }
         }
+    }
+
+    @Test
+    fun onlyAPaleTitleAreaGetsMoreShade() {
+        assertEquals(0f, Shade.boost(40f), 0f)
+        assertEquals(1f, Shade.boost(200f), 0f)
+        assertEquals(255f, Shade.luma(0xFFFFFFFF.toInt()), 0.5f)
+        // The right end of a logo, where the side shade alone has mostly faded.
+        val plain = Shade.alpha(540, 100, 1920, 1080, ANCHOR_X, ANCHOR_Y, side = true)
+        val pale = Shade.alpha(540, 100, 1920, 1080, ANCHOR_X, ANCHOR_Y, side = true, boost = 1f)
+        assertTrue(plain < 0.5f)
+        assertTrue(pale > 0.7f)
     }
 
     private companion object {

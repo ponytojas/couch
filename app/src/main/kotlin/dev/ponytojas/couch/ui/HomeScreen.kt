@@ -187,12 +187,14 @@ fun HomeScreen(state: HomeState) {
                 label = "reveal",
             )
         val step = s.px(Metrics.dockStep)
+        // A panel or sheet is alone on the art: nothing legible is left behind it.
+        val covered = state.screen != Screen.HOME || state.detail != null
         // Idle mode: the chrome fades out as one layer (alpha only) and the art drifts slowly; both
         // are read in the layer lambdas, so nothing recomposes per frame. Low-resolution art
         // (a kept picture, a banner) stays still.
         val chrome by
             animateFloatAsState(
-                if (state.idle) 0f else 1f,
+                if (state.idle || covered) 0f else 1f,
                 tween(
                     if (state.idle) Tokens.Motion.expressive else Tokens.Motion.normal,
                     easing = Tokens.Motion.standardEasing,

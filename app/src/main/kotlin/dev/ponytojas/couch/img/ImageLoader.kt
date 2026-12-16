@@ -70,6 +70,8 @@ object ImageLoader {
     private const val HERO_H = 720
     private const val HERO_ENTRIES = 2
 
+    private const val LUMA_STEP = 8
+
     /** TMDB art is text-free: it gets the left-side shade instead of the title ellipse. */
     private const val TMDB_IMAGES = "https://image.tmdb.org/"
 
@@ -238,11 +240,37 @@ object ImageLoader {
     private fun shadeHero(bmp: Bitmap, side: Boolean) {
         val row = IntArray(HERO_W)
         val bg = Tokens.Palette.bg.toArgb()
+        val boost = if (side) Shade.boost(titleLuma(bmp, row)) else 0f
         for (y in 0 until HERO_H) {
             bmp.getPixels(row, 0, HERO_W, 0, y, HERO_W, 1)
-            Shade.row(row, y, HERO_W, HERO_H, bg, Backdrop.ANCHOR_X, Backdrop.ANCHOR_Y, side)
+            Shade.row(
+                row,
+                y,
+                HERO_W,
+                HERO_H,
+                bg,
+                Backdrop.ANCHOR_X,
+                Backdrop.ANCHOR_Y,
+                side,
+                boost,
+            )
             bmp.setPixels(row, 0, HERO_W, 0, y, HERO_W, 1)
         }
+    }
+
+    /** Mean brightness where the title goes, from one pixel in [LUMA_STEP] each way. */
+    private fun titleLuma(bmp: Bitmap, row: IntArray): Float {
+        val w = (HERO_W * Shade.BLOCK_W).toInt()
+        var sum = 0f
+        var n = 0
+        for (y in 0 until (HERO_H * Shade.BLOCK_H).toInt() step LUMA_STEP) {
+            bmp.getPixels(row, 0, HERO_W, 0, y, w, 1)
+            for (x in 0 until w step LUMA_STEP) {
+                sum += Shade.luma(row[x])
+                n++
+            }
+        }
+        return sum / n
     }
 
     private fun heroOptions(sample: Int) =

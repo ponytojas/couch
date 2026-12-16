@@ -38,6 +38,23 @@ object Shade {
     const val SIDE_ALPHA = 0.8f
     const val SIDE_REACH = 0.6f
 
+    /**
+     * The part of the picture the title block sits on (fractions of width and height), and the mean
+     * brightness (0..255) there from which a text-free backdrop gets the title ellipse on top of
+     * the side shade, in full at [BRIGHT_FULL]: thin logos vanish over a pale sky otherwise.
+     */
+    const val BLOCK_W = 0.4f
+    const val BLOCK_H = 0.3f
+    const val BRIGHT_FROM = 70f
+    const val BRIGHT_FULL = 150f
+
+    /** How much of the title ellipse a picture needs, 0..1, for the [luma] under its title. */
+    fun boost(luma: Float) = ((luma - BRIGHT_FROM) / (BRIGHT_FULL - BRIGHT_FROM)).coerceIn(0f, 1f)
+
+    /** Brightness (0..255) of an ARGB colour. */
+    fun luma(c: Int) =
+        0.299f * (c shr 16 and 0xFF) + 0.587f * (c shr 8 and 0xFF) + 0.114f * (c and 0xFF)
+
     /** Opacity (0..1) of the page background over the pixel (x, y) of a w x h picture. */
     fun alpha(
         x: Int,
@@ -47,11 +64,13 @@ object Shade {
         anchorX: Float,
         anchorY: Float,
         side: Boolean = false,
+        boost: Float = 0f,
     ): Float {
         val bottom = bottom(y.toFloat() / h)
         val ey = (y - anchorY * w) / (TITLE_RY * w)
         val title =
-            if (side) sideShade(x, w) else titleShade((x - anchorX * w) / (TITLE_RX * w), ey * ey)
+            if (side) sideAndTitle(x, w, (x - anchorX * w) / (TITLE_RX * w), ey * ey, boost)
+            else titleShade((x - anchorX * w) / (TITLE_RX * w), ey * ey)
         return 1f - (1f - bottom) * (1f - title)
     }
 
@@ -67,6 +86,12 @@ object Shade {
     private fun sideShade(x: Int, w: Int): Float {
         val t = (1f - x.toFloat() / (SIDE_REACH * w)).coerceIn(0f, 1f)
         return SIDE_ALPHA * t * t * (3f - 2f * t)
+    }
+
+    private fun sideAndTitle(x: Int, w: Int, ex: Float, ey2: Float, boost: Float): Float {
+        val side = sideShade(x, w)
+        if (boost <= 0f || ey2 >= 1f) return side
+        return 1f - (1f - side) * (1f - boost * titleShade(ex, ey2))
     }
 
     /** The title ellipse at normalised offsets (ex, ey squared); no square root outside it. */
@@ -93,6 +118,7 @@ object Shade {
         anchorX: Float,
         anchorY: Float,
         side: Boolean = false,
+        boost: Float = 0f,
     ) {
         val br = bg shr 16 and 0xFF
         val bgG = bg shr 8 and 0xFF
@@ -106,13 +132,15 @@ object Shade {
         val end =
             when {
                 keepBottom < 1f -> w
-                side -> minOf(w, ceil(SIDE_REACH * w).toInt() + 1)
+                side && (boost <= 0f || ey2 >= 1f) -> minOf(w, ceil(SIDE_REACH * w).toInt() + 1)
+                side -> minOf(w, ceil(maxOf(SIDE_REACH * w, ax + rx)).toInt() + 1)
                 ey2 >= 1f -> 0
                 else -> minOf(w, ceil(ax + rx).toInt() + 1)
             }
         for (x in 0 until end) {
             val title =
-                if (side) sideShade(x, w) else if (ey2 >= 1f) 0f else titleShade((x - ax) / rx, ey2)
+                if (side) sideAndTitle(x, w, (x - ax) / rx, ey2, boost)
+                else if (ey2 >= 1f) 0f else titleShade((x - ax) / rx, ey2)
             val a = 1f - keepBottom * (1f - title)
             if (a <= 0f) continue
             val c = px[x]
