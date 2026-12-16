@@ -485,6 +485,25 @@ User report: trending and recommended titles never change. Two causes, both fixe
   from one day to the next (JVM tests).
 - The TV's address is now 192.168.4.23 (scripts, README, CLAUDE.md).
 
+## Round 19 (2026-12-16): recommendations that open, personal picks, shorter row, new episodes
+
+User approved the four proposals of round 18.
+
+- **Open the title**: matching TMDB's picks with `preview_program` links only covered 6 of 62 cards, so the titles apps
+  publish themselves are now a source too (`TmdbService.published`), taking turns with the popular ones. A title only enters
+  when TMDB places it in that app. Today: Apple TV 7/7, Prime 3/11, Netflix 3/11; Max publishes nothing, Atresplayer only
+  clips, RTVE nothing that matched, Crunchyroll nothing: those cards still open the app. `TitleLinks` matches the same title
+  (Spanish or original) without a contradicting type or year. The log line shows `linked=` per app.
+- **Personal picks**: TMDB `/recommendations` of the 6 latest watched titles (not YouTube), shared ones first, only what plays
+  in an installed app, 8 a day from a larger pool. First after Continue Watching, with "Porque ves X · En <app>".
+- **Continue Watching**: 8 cards (was 12). At 95 % a film leaves; an episode only when it is the last one aired, so a series
+  comes back when the next one is out. Unknown to TMDB = kept.
+- **New episode**: "Nuevo episodio: T3 E9" on the hero line for 14 days, from the day after it aired (`core/Episodes`).
+- Focus stays on its card when the row changes under it (`keepingCard`, replaces the console-only index shift).
+- TV: navigation 1 / 0 / 0 janky of ~498, p99 11-13 ms, PSS 39 MB, cold start 325-332 ms: unchanged.
+- Not verified on the TV: opening a recommended title (no deep links of other apps from here; the Apple TV link resolves to its
+  app, the launch path is the Continue Watching one), and the new-episode line (no item had one in the captures; JVM tests).
+
 ## Probes (read-only)
 
 - `wm size` 1920x1080 (physical); `wm density` physical 320, override 290 (effective 290 dpi, so 1 dp = 1.8125 px,
