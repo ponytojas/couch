@@ -504,6 +504,32 @@ User approved the four proposals of round 18.
 - Not verified on the TV: opening a recommended title (no deep links of other apps from here; the Apple TV link resolves to its
   app, the launch path is the Continue Watching one), and the new-episode line (no item had one in the captures; JVM tests).
 
+## Round 20 (2026-12-16): Mi lista, search, seen / not interested, recommendations per app
+
+All five proposals approved by the user. No new element on the home screen: one entry in the pill panel, more buttons in the sheet.
+
+- **Recommendations per app** ("Ajustes de couch"): a muted app stays in the dock but recommends nothing, heads no rest hero and
+  does not count as "your app" in search and Mi lista. Netflix is off on the TV (the user has no account).
+- **Sheet buttons** (`SheetAction`, `core/SheetNav`): Guardar en Mi lista, Ya la he visto, No me interesa; the same button takes it
+  back while the sheet is open. Settings can bring back every seen and dismissed title. On a Continue Watching card the last two
+  remove it until it is watched again. Dismissed titles are no seed for the personal picks. Storage: `data/Marks` (prefs).
+- **Mi lista y buscar** (pill panel, `ui/BrowsePanel`): TMDB multi search, each title with the app that plays it or "No está en tus
+  apps". Saved titles that play here follow Continue Watching; one that was nowhere and arrives goes first in the row for 7 days
+  or until opened ("De tu lista · Ya en X"). Saved titles are checked at most every 12 h.
+- **Pictures ahead**: hero and card art of the first 60 recommendations go to disk one by one, only after 10 s without a key.
+- TV (D-pad): muting Netflix, search, save, remove, dismiss and restore verified; test data removed. First walk over 35 cards with
+  prepared art: 13 of 847 janky (1.5 %), against 3.2 % in round 18 (another key sequence, so indicative). Standard walk 1 / 0 / 0
+  janky, p99 10-11 ms; cold start 328-336 ms; PSS 45-51 MB (38-41 MB before this round; within the budget of 60).
+- Not verified on the TV: the "Ya en X" announcement (needs a title to change platform; JVM tests).
+
+### Memory of the TV (read-only, 2026-12-16)
+
+2.2 GB total, about 720 MB available, status "normal". "Swap full" is only 100 MB of zram (24 MB physical); load 38 is MediaTek
+kernel threads in D state, not CPU (328 % of 400 % idle). Largest: Google Play services 120 MB, system 109, screensaver with its
+WebView 160 (cached), Play Store 112 (cached), Netflix 90 (starts itself: `NetflixService` REFRESH_RECO_ROW, service left
+running), `dtv_svc` 87, couch 50. The low-memory killer did act at 09:56 when the screensaver started. Disabling Netflix is the
+user's call (project rule: no package changes from here).
+
 ## Probes (read-only)
 
 - `wm size` 1920x1080 (physical); `wm density` physical 320, override 290 (effective 290 dpi, so 1 dp = 1.8125 px,
