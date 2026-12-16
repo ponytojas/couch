@@ -522,6 +522,10 @@ All five proposals approved by the user. No new element on the home screen: one 
   janky, p99 10-11 ms; cold start 328-336 ms; PSS 45-51 MB (38-41 MB before this round; within the budget of 60).
 - Not verified on the TV: the "Ya en X" announcement (needs a title to change platform; JVM tests).
 
+- Critique (independent reader, screenshots only): no blockers. Fixed: sheet buttons in two fixed columns with a faint body, result
+  titles at full colour, focus lands on the first result. Left for the user, older than this round: hero title and cards faintly
+  visible through the panels (0.96 opacity), thin title logos over bright art.
+
 ### Memory of the TV (read-only, 2026-12-16)
 
 2.2 GB total, about 720 MB available, status "normal". "Swap full" is only 100 MB of zram (24 MB physical); load 38 is MediaTek

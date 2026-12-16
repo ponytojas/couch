@@ -39,7 +39,10 @@ Check HOME afterwards: `scripts/home.sh show` (must print `dev.ponytojas.couch/.
 ## Using it
 
 - Up from the dock: the content row (a console that just turned on comes first). Up again: the clock pill.
-- Hold OK on a card in the content row for its details (synopsis, cast, "Abrir en ..."); a short OK opens it directly.
+- Hold OK on a card in the content row for its details (synopsis, cast, "Abrir en ...") and to save it, mark it
+  as seen or say it is not for you (the same button takes it back); a short OK opens it directly.
+- Clock pill, "Mi lista y buscar": your saved titles and a search that says which of your apps plays each one.
+- "Ajustes de couch", Recomendaciones: turn off the apps you have no subscription for.
 - Hold OK on a dock app, or MENU, to rearrange and hide apps.
 - After 2 minutes without a key (1 / 2 / 5 min / off in "Ajustes de couch") the chrome fades out and only the art stays;
   any key wakes it and does nothing else.

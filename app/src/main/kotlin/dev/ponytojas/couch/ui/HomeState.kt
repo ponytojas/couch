@@ -1582,6 +1582,8 @@ class HomeState(
                     }
                 }
             search = SearchState(query, found, failed = found == null)
+            // Straight to the best match, unless the user moved meanwhile.
+            if (browseIndex == 0 && !found.isNullOrEmpty()) browseIndex = 1
         }
     }
 
@@ -1713,7 +1715,8 @@ class HomeState(
         val save = if (d.card is ShelfCard.Content) emptyList() else listOf(SheetAction.SAVE)
         return listOf(
             open + save,
-            listOf(SheetAction.SEEN, SheetAction.DISMISS, SheetAction.CLOSE),
+            listOf(SheetAction.SEEN, SheetAction.DISMISS),
+            listOf(SheetAction.CLOSE),
         )
     }
 

@@ -86,7 +86,6 @@ internal fun BrowsePanel(state: HomeState) {
 @Composable
 private fun TitleRow(row: BrowseRow.Title, selected: Boolean) {
     val s = LocalScale.current
-    val ink = if (selected) Tokens.Palette.text else Tokens.Palette.textMuted
     Row(
         Modifier.fillMaxWidth()
             .height(s.dp(Tokens.Space.s20 + 2 * Tokens.Space.s2))
@@ -119,7 +118,7 @@ private fun TitleRow(row: BrowseRow.Title, selected: Boolean) {
             CText(
                 row.e.title,
                 Tokens.Type.md,
-                ink,
+                Tokens.Palette.text,
                 weight = if (selected) Tokens.Type.weight_medium else Tokens.Type.weight_regular,
             )
             row.e.metaLine?.let { CText(it, Tokens.Type.sm, Tokens.Palette.textMuted) }

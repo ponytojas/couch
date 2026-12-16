@@ -33,6 +33,10 @@ private const val SYNOPSIS_LINES = 6
 private const val CAST_LINES = 2
 private const val SKELETON_ALPHA = 0.6f
 private const val SKELETON_LINES = 4
+private const val SHEET_COLUMNS = 2
+
+/** Resting buttons keep a faint body, so they read as buttons. */
+private const val BUTTON_REST_ALPHA = 0.35f
 
 /**
  * The glass sheet of a ↑-row card (long OK): its picture on the left; logo or title, one metadata
@@ -115,9 +119,19 @@ internal fun DetailSheet(state: HomeState, d: DetailState) {
                     }
                 }
                 Spacer(Modifier.height(s.dp(Tokens.Space.s8)))
-                state.sheetRows(d).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(s.dp(Tokens.Space.s4))) {
-                        row.forEach { SheetButton(label(it, t, state.markOf(t)), it == d.button) }
+                // Two fixed columns: a label that changes with its mark never moves the others.
+                Column(verticalArrangement = Arrangement.spacedBy(s.dp(Tokens.Space.s3))) {
+                    state.sheetRows(d).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(s.dp(Tokens.Space.s3))) {
+                            row.forEach {
+                                SheetButton(
+                                    label(it, t, state.markOf(t)),
+                                    it == d.button,
+                                    Modifier.weight(1f),
+                                )
+                            }
+                            if (row.size < SHEET_COLUMNS) Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -202,13 +216,13 @@ private fun Skeleton() {
 private const val SKELETON_LAST = 0.6f
 
 @Composable
-private fun SheetButton(label: String, selected: Boolean) {
+private fun SheetButton(label: String, selected: Boolean, modifier: Modifier = Modifier) {
     val s = LocalScale.current
     Row(
-        Modifier.height(s.dp(Tokens.Space.s16))
+        modifier
+            .height(s.dp(Tokens.Space.s16))
             .background(
-                if (selected) Tokens.Palette.surfaceRaised
-                else Tokens.Palette.surface.copy(alpha = 0f),
+                Tokens.Palette.surfaceRaised.copy(alpha = if (selected) 1f else BUTTON_REST_ALPHA),
                 RoundedCornerShape(s.dp(Tokens.Radius.md)),
             )
             .padding(horizontal = s.dp(Tokens.Space.s6)),
